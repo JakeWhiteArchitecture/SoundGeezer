@@ -6,8 +6,10 @@ measured on a board. Source: https://github.com/waveshareteam/ESP32-S3-Touch-LCD
 fact came from is given so it can be re-checked. The same numbers are in
 `firmware/include/pins.h`.
 
-A copy of that demo folder, the factory firmware and the schematic is kept in
-this repository at [`vendor/waveshare-demo/`](../vendor/waveshare-demo/).
+**This page is about the LCD board.** The e-paper board
+(ESP32-S3-ePaper-1.54) has different pins, two buttons instead of three, one
+microphone and a real clock chip. See the comparison table in
+[`vendor/waveshare-epaper-demo/README.md`](../vendor/waveshare-epaper-demo/README.md).
 
 **Still to confirm on the real board** is listed at the bottom.
 

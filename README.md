@@ -17,7 +17,7 @@ done, the recorder chirrups and shows a reminder.
 | [server/](server/) | The home server (Python, FastAPI) | Upload and reminders work and are tested. Transcription is a skeleton |
 | [firmware/](firmware/) | The recorder firmware (PlatformIO) | Written, **never compiled for the board or run on it**. See its README |
 | [tools/fake_device.py](tools/fake_device.py) | A pretend recorder for testing the server | Works |
-| [vendor/waveshare-demo/](vendor/waveshare-demo/) | Waveshare's own example code, factory firmware and schematic for the board | Reference copy, unchanged. Not part of our build |
+| [vendor/waveshare-epaper-demo/](vendor/waveshare-epaper-demo/) | Waveshare's own example code, factory firmware and schematic for the **e-paper** board (ESP32-S3-ePaper-1.54) | Reference copy, unchanged. Not part of our build. **The firmware is still written for the LCD board**; the folder's README lists the differences |
 
 ## Try the server (no recorder needed)
 
