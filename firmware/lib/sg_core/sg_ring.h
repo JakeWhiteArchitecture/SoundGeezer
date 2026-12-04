@@ -60,7 +60,11 @@ public:
         return len;
     }
 
-    void clear() { tail_.store(head_.load()); }
+    // Throw away anything waiting and reset the lost-audio counter.
+    void clear() {
+        tail_.store(head_.load());
+        dropped_.store(0);
+    }
 
     size_t droppedBytes() const { return dropped_.load(); }
 
