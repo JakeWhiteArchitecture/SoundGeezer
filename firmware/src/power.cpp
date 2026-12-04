@@ -8,37 +8,54 @@
 
 namespace {
 
-const gpio_num_t kHoldPin = static_cast<gpio_num_t>(PIN_POWER_HOLD);
-const uint64_t kButtonMask =
-    (1ULL << PIN_BTN_BOOT) | (1ULL << PIN_BTN_PWR) | (1ULL << PIN_BTN_PLUS);
+const uint64_t kButtonMask = (1ULL << PIN_BTN_BOOT) | (1ULL << PIN_BTN_PWR);
+
+gpio_num_t gpio(int pin) { return static_cast<gpio_num_t>(pin); }
+
+// Make a pin an output at a known level, without it ever dipping to the
+// other level on the way.  Also lets go of any "freeze" left from deep sleep.
+void driveOutput(int pin, int level) {
+    digitalWrite(pin, level);
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, level);
+    gpio_hold_dis(gpio(pin));
+}
+
+// Freeze a pin at a level so it stays there while the chip is asleep.
+void freezeAt(int pin, int level) {
+    digitalWrite(pin, level);
+    gpio_hold_en(gpio(pin));
+}
 
 }  // namespace
 
 namespace power {
 
 void holdOn() {
-    // Set the level BEFORE making the pin an output, so it never dips low.
-    digitalWrite(PIN_POWER_HOLD, HIGH);
-    pinMode(PIN_POWER_HOLD, OUTPUT);
-    digitalWrite(PIN_POWER_HOLD, HIGH);
-    // After deep sleep the pin was frozen high; it is now safe to unfreeze it.
-    gpio_hold_dis(kHoldPin);
+    driveOutput(PIN_POWER_HOLD, HIGH);
     gpio_deep_sleep_hold_dis();
 }
 
 void begin() {
-    pinMode(PIN_CHARGING, INPUT_PULLUP);
+    driveOutput(PIN_LED, HIGH);          // light off
+    driveOutput(PIN_SPEAKER_AMP, LOW);   // amplifier off until we play something
+    driveOutput(PIN_EPD_POWER, LOW);     // screen supply on
+    driveOutput(PIN_AUDIO_POWER, LOW);   // sound chip supply on
+    // The sound chip shares the I2C wires with the clock chip.  Waveshare's
+    // examples always power it before using I2C, so we do the same.
+    delay(20);
     analogSetPinAttenuation(PIN_BATTERY_ADC, ADC_11db);
 }
 
 float batteryVolts() {
-    // The board halves-and-a-bit the battery voltage; the demo multiplies by 3.
+    // Two equal resistors halve the battery voltage before the chip measures it.
     uint32_t mv = 0;
     for (int i = 0; i < 8; i++) mv += analogReadMilliVolts(PIN_BATTERY_ADC);
-    return (mv / 8) * 3.0f / 1000.0f;
+    return (mv / 8) * 2.0f / 1000.0f;
 }
 
 int batteryPercent() {
+    // A lithium cell is about 4.2V full and 3.5V nearly empty.
     float v = batteryVolts();
     if (v < 3.52f) return 1;
     if (v < 3.64f) return 20;
@@ -48,25 +65,37 @@ int batteryPercent() {
     return 100;
 }
 
-bool isCharging() { return digitalRead(PIN_CHARGING) == LOW; }
+void screenSupply(bool on) { digitalWrite(PIN_EPD_POWER, on ? LOW : HIGH); }
+void audioSupply(bool on) { digitalWrite(PIN_AUDIO_POWER, on ? LOW : HIGH); }
+void led(bool on) { digitalWrite(PIN_LED, on ? LOW : HIGH); }
 
 void off() {
-    digitalWrite(PIN_POWER_HOLD, LOW);  // on battery, the board dies here
-    delay(1500);
-    // Still alive, so we are on USB power.  Sleep until a button is pressed.
+    led(false);
+    digitalWrite(PIN_SPEAKER_AMP, LOW);
+    audioSupply(false);
+    digitalWrite(PIN_POWER_HOLD, LOW);
+    // On battery, a held PWR button keeps the board alive by itself; the
+    // power goes the moment it is let go.  So wait for that.
+    uint32_t start = millis();
+    while (digitalRead(PIN_BTN_PWR) == LOW && millis() - start < 15000) delay(10);
+    delay(500);
+    // Still running, so we are on USB power.  Sleep until a button is pressed.
     deepSleep(0);
 }
 
 void deepSleep(uint64_t seconds) {
-    // Keep the power latch high while the chip is asleep.
-    digitalWrite(PIN_POWER_HOLD, HIGH);
-    gpio_hold_en(kHoldPin);
+    // Freeze the pins that must not float while the chip is asleep:
+    freezeAt(PIN_POWER_HOLD, HIGH);   // stay switched on
+    freezeAt(PIN_EPD_POWER, HIGH);    // screen supply off (the picture stays)
+    freezeAt(PIN_AUDIO_POWER, HIGH);  // sound chip supply off
+    freezeAt(PIN_SPEAKER_AMP, LOW);
+    freezeAt(PIN_LED, HIGH);
     gpio_deep_sleep_hold_en();
 
-    // Any button (they pull the pin LOW) wakes the chip.
-    for (int pin : {PIN_BTN_BOOT, PIN_BTN_PWR, PIN_BTN_PLUS}) {
-        rtc_gpio_pullup_en(static_cast<gpio_num_t>(pin));
-        rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(pin));
+    // Either button (they pull the pin LOW) wakes the chip.
+    for (int pin : {PIN_BTN_BOOT, PIN_BTN_PWR}) {
+        rtc_gpio_pullup_en(gpio(pin));
+        rtc_gpio_pulldown_dis(gpio(pin));
     }
     esp_sleep_enable_ext1_wakeup_io(kButtonMask, ESP_EXT1_WAKEUP_ANY_LOW);
 
@@ -81,6 +110,11 @@ WakeReason wakeReason() {
         case ESP_SLEEP_WAKEUP_UNDEFINED: return WakeReason::PowerOn;
         default: return WakeReason::Other;
     }
+}
+
+bool wokenByBootButton() {
+    return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 &&
+           (esp_sleep_get_ext1_wakeup_status() & (1ULL << PIN_BTN_BOOT)) != 0;
 }
 
 }  // namespace power

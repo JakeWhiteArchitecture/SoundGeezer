@@ -43,8 +43,9 @@ namespace storage {
 
 bool begin() {
     g_mounted = false;
-    if (!SD_MMC.setPins(PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0, PIN_SD_D1, PIN_SD_D2, PIN_SD_D3)) return false;
-    if (!SD_MMC.begin("/sdcard", false /* 4-bit */, false /* never format the card */)) return false;
+    // This board wires up one data line only, so the card runs in "1-bit" mode.
+    if (!SD_MMC.setPins(PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0)) return false;
+    if (!SD_MMC.begin("/sdcard", true /* 1-bit */, false /* never format the card */)) return false;
     if (SD_MMC.cardType() == CARD_NONE) {
         SD_MMC.end();
         return false;

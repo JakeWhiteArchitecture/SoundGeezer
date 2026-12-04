@@ -9,8 +9,9 @@ Based on the "private AI note taker" idea (ESP32 recorder plus local AI server),
 > - Renamed to SoundGeezer throughout (project, `source:` value, example URLs, Syncthing folder name). File name prefixes `TODO_`, `MEET_`, `NOTE_` are unchanged.
 > - **New: deadline chirrup and reminder** (6.6, 8.9, a new face row in 7, acceptance tests 19 to 22).
 > - **New: running with no SD card** (5.5, acceptance test 23).
-> - Section 2 updated with what Waveshare's demo code shows: pins are known, PWR is a power latch, and there is no RTC chip. Details in [HARDWARE.md](HARDWARE.md).
+> - Section 2 updated with what Waveshare's demo code shows: pins are known and PWR is a power latch. Details in [HARDWARE.md](HARDWARE.md).
 > - Small clarifications marked *(clarified)* where the original left a gap.
+> - **Board changed to the Waveshare ESP32-S3-ePaper-1.54 (V2).** This rewrote section 2 (hardware), 5.1 (two buttons instead of three), 6.5 (there is now a real clock chip) and 7 (e-paper screen: black and white, slow, no backlight). Marked *(e-paper)*.
 
 ---
 
@@ -20,7 +21,7 @@ This repo contains two parts:
 
 | Part | Runs on | Job |
 |---|---|---|
-| `firmware/` | Waveshare ESP32-S3-LCD-1.54 | Record, store, show face, sync, verify, trash, purge, chirrup |
+| `firmware/` | Waveshare ESP32-S3-ePaper-1.54 (V2) | Record, store, show face, sync, verify, trash, purge, chirrup |
 | `server/` | Home server (Jetson Orin Nano Super) | Receive, verify, transcribe, write markdown to `tasks/` |
 | Tron integration | Jetson, inside Tron | Meeting minutes review: ask Jake the checkpoint questions, then finalise |
 
@@ -30,30 +31,33 @@ Out of scope: anything that reads or acts on the `tasks/` folder. That is a sepa
 
 ## 2. Hardware
 
-**Board:** Waveshare ESP32-S3-LCD-1.54 (non-touch, with 3.7V lithium battery)
+**Board:** Waveshare ESP32-S3-ePaper-1.54, hardware version **V2**, non-touch *(e-paper)*
 
-- ESP32-S3R8, dual-core LX7 at 240MHz, 8MB PSRAM, 16MB flash
-- 1.54" IPS LCD, 240×240, ST7789 driver, SPI
-- ES7210 ADC with dual microphones (echo cancellation capable)
-- ES8311 codec, NS4150B amplifier, onboard speaker
-- QMI8658 6-axis IMU
+- ESP32-S3-PICO-1-N8R8, dual-core LX7 at 240MHz, 8MB PSRAM, 8MB flash
+- 1.54" e-paper screen, 200×200, black and white only, no backlight, SPI
+- ES8311 audio chip: one microphone in, small amplifier and speaker out
+- PCF85063 clock chip (keeps time from the battery while the board is off)
+- SHTC3 temperature and humidity sensor (not used)
 - TF (microSD) card slot, use 32GB FAT32
-- Three buttons: BOOT, PWR, PLUS
+- Two buttons: BOOT and PWR
+- One green light the firmware controls, and a red charging light
 - MX1.25 lithium battery header with charge management
 - Wi-Fi 2.4GHz, BLE 5
 
-**Pins, buttons and power latch:** taken from the Waveshare demo code and written up in [HARDWARE.md](HARDWARE.md). The PWR button **is** tied to power-latch circuitry: the firmware holds GPIO 2 high to stay on and drops it to power off. Docs: https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.54 (same board, the touch is the only difference).
+V2 boards have "V2" printed on the back or the top-left of the circuit board. The older V1 has a different chip (4MB flash, 2MB PSRAM); Waveshare says code is not interchangeable, and this firmware is built for V2 only.
 
-**No RTC chip** (confirmed from the schematic). The clock is set by NTP at each sync and kept by the ESP32's internal RTC through deep sleep. If the battery goes flat, the clock is invalid until the next successful sync (see 6.4).
+**Pins, buttons and power latch:** taken from Waveshare's demo code and schematic and written up in [HARDWARE.md](HARDWARE.md). The PWR button **is** tied to power-latch circuitry: the firmware holds GPIO 17 high to stay on and drops it to power off. Docs: https://docs.waveshare.com/ESP32-S3-ePaper-1.54
+
+**Clock chip.** The PCF85063 is powered straight from the battery, so the time survives power-off and deep sleep. It is set from NTP at each sync. If the battery is unplugged or goes completely flat, the chip flags that its clock stopped and the time is invalid until the next successful sync (see 6.4).
 
 ---
 
 ## 3. Firmware stack
 
 - PlatformIO, Arduino framework on ESP-IDF (ESP32-S3), Arduino core 3.x
-- Display: Arduino_GFX (`GFX Library for Arduino`), because that is what Waveshare's demos for this board use and its pin setup is known to work. Faces are drawn from primitives, no bitmaps. *(Changed from LovyanGFX / TFT_eSPI.)*
-- Audio: ES7210 over I2S using the driver from the Waveshare demo
-- SD: SD_MMC, 4-bit
+- Display *(e-paper)*: our own small driver for the panel, following the command sequence in Waveshare's demo, with Adafruit GFX for drawing text and shapes. Faces are drawn from primitives, no bitmaps. The screen has its own background task so recording never waits for it.
+- Audio: ES8311 over I2S, using Espressif's driver as shipped in the Waveshare demos
+- SD: SD_MMC with one data wire (that is all the board connects)
 - HTTPS: `HTTPClient` + `WiFiClientSecure`, with the server's root CA embedded (or in `/ca.pem` on the SD card)
 
 ---
@@ -97,21 +101,22 @@ All settings live in `/config.json` on the SD card so changes need no reflash.
 
 | Button | Action | Result |
 |---|---|---|
-| PLUS | Press and hold | Record a to-do note while held. Release to stop. |
-| BOOT | Single press | Start a long recording (meeting or personal note). Press again to stop. |
-| PWR | Short press | Sync now |
+| BOOT | Press and hold | Record a to-do note while held. Release to stop. |
+| PWR | Single click | Start a long recording (meeting or personal note). Click again to stop. |
+| PWR | Double click | Sync now |
 | PWR | Long press | Power off |
 
-If button wiring forces a different mapping, keep the behaviours and remap the buttons.
+*(e-paper)* The board has two buttons, not three, so PWR does three jobs. A single click is acted on about 0.4 seconds after it, once it is clear no second click is coming. Stopping a long recording is instant.
 
-- Any button press wakes the device from deep sleep.
+- The green light is on for as long as the device is recording. The e-paper is too slow to be the only sign that it is listening.
+- Any button press wakes the device from deep sleep. Waking with BOOT held starts a to-do straight away (the first second or so, while the device starts, is lost).
 - To-do notes shorter than 1 second are discarded (accidental taps). *(clarified)* The file is not created on the card until 1 second of audio has been captured, so discarding never deletes anything.
-- A to-do press during a meeting recording is ignored.
+- A BOOT press during a long recording is ignored.
 - Any button press also silences a reminder chirrup (6.6).
 
 ### 5.2 Audio format
 
-- WAV, 16kHz, 16-bit, mono (average the two mic channels)
+- WAV, 16kHz, 16-bit, mono (the board has one microphone)
 - About 115MB per hour; a 32GB card holds over 250 hours
 - Write in chunks from a PSRAM ring buffer so SD write stalls do not drop audio
 
@@ -154,7 +159,7 @@ The device must start and be useful for testing with no card fitted.
 - Scheduled sync at 12:00 and 00:00 local time.
 - Before deep sleep, calculate seconds until the next sync time and set a timer wakeup. *(clarified)* If a reminder deadline (6.6) comes sooner, wake for that instead.
 - If no known Wi-Fi is found or the server cannot be reached, retry every 30 minutes for up to 2 hours, then wait for the next scheduled time.
-- PWR short press triggers an immediate sync at any time.
+- A PWR double click triggers an immediate sync whenever the device is idle.
 
 ### 6.2 Upload and confirm
 
@@ -189,8 +194,9 @@ After the uploads, fetch the reminder list (6.6).
 
 ### 6.5 Time
 
-- At every successful Wi-Fi connection, set the clock from NTP (`pool.ntp.org`).
-- Mark the clock as valid in RTC memory after NTP succeeds.
+- *(e-paper)* At start-up, read the time from the clock chip. If the chip says its clock stopped (it lost power), the clock is invalid.
+- At every successful Wi-Fi connection, set the clock from NTP (`pool.ntp.org`) and correct the clock chip. The chip holds UTC.
+- The clock is valid once either of those has worked.
 
 ### 6.6 Deadline chirrup and reminder *(new)*
 
@@ -204,7 +210,7 @@ If a to-do with a deadline has not been completed or removed by its deadline, So
 - No chirrups during `quiet_hours` (default 22:00 to 07:00). A deadline that passes in quiet hours chirrups at the end of them.
 - If the clock is invalid, no chirrups (the device cannot know what is overdue).
 - A to-do with only a due **date** counts as overdue at 17:00 that day (server setting `DUE_TIME_DEFAULT`). The CalDAV phone alarm (8.7) is still at 09:00 that morning, so the phone is the heads-up and the chirrup is the "you missed it".
-- The device only learns that a task was completed at its next sync, so a task finished at 16:00 can still chirrup at 17:00. Pressing PWR (sync now) after ticking things off avoids that.
+- The device only learns that a task was completed at its next sync, so a task finished at 16:00 can still chirrup at 17:00. Double-clicking PWR (sync now) after ticking things off avoids that.
 
 **Open questions for Jake:**
 
@@ -216,27 +222,31 @@ If a to-do with a deadline has not been completed or removed by its deadline, So
 
 ## 7. Display and face
 
-240×240 screen, dark background, teal face (`#5DCAA5`, highlights `#9FE1CB`). The face is drawn from rounded rectangles, arcs and circles.
+*(e-paper)* 200×200 e-paper screen: black on white, no grey, no colour, no backlight. The face is drawn from thick rounded rectangles, arcs and circles. Every screen is a face, a title, up to two lines of detail and a status line. Pictures of all of them, drawn by the firmware's own code: [screens/screens.png](screens/screens.png).
 
 | State | Face | Extras |
 |---|---|---|
-| Asleep / idle | Closed curved eyes, small flat mouth | Small "z z" |
-| To-do listening | Tall open eyes, small round "o" mouth | Sound-wave arcs either side, label "to-do" |
-| Long recording (meeting or note) | Eyes glancing down, content small smile | Notepad with lines and an amber pencil bottom right, red record dot top left, elapsed timer |
-| Syncing | Eyes looking up | Upload arrow, "3 of 5" progress |
-| All synced | Happy arc eyes, big smile | Green tick, "5 confirmed" |
-| Card full / error | Amber worried eyes with brows raised at the middle | Wobbly mouth, "sync needed" |
-| Reminder *(new)* | Wide eyes, open "o" mouth, one eyebrow raised | Amber bell top right, task title, "due 2h ago" |
-| No card *(new)* | Amber worried eyes | Card outline with a cross, "no card" |
+| Idle | Round eyes, small smile | Button hints |
+| Asleep | Closed eyes, small flat mouth | "z z", time of the next sync. Stays on the glass while the device sleeps |
+| Off | Closed eyes | "hold PWR to start". Stays on the glass with no power |
+| To-do listening | Big round eyes, small round "o" mouth | "listening" |
+| Long recording (meeting or note) | Big round eyes, "o" mouth | Record dot top left, elapsed minutes |
+| Syncing | Ring eyes, flat mouth | "3 of 5" progress |
+| All synced / saved | Happy arc eyes, big smile | "5 confirmed" |
+| Card full / error | Crossed eyes, frown | "sync needed" |
+| Reminder *(new)* | Big eyes, open "o" mouth | "!" beside the head, task title, "2 hours overdue" |
+| No card *(new)* | Ring eyes, flat mouth | "?" beside the head, "no card", self-test |
 
-Animation:
-- Blink every 3 to 6 seconds (random) when awake.
-- During meeting recording the pencil wiggles gently.
-- After a sync, show the result face for 5 seconds before sleeping.
-- During long meeting recordings, turn the backlight off after 15 seconds; any button tap shows the face and timer for 5 seconds.
+What e-paper changes:
+- A screen change takes about a third of a second (a "partial" update, no flash). Now and then, and always before sleep or power-off, the screen does a clean redraw that flashes black and white for about two seconds. This clears the faint ghosts partial updates leave behind.
+- So there is no blinking or wiggling. The face changes when the state changes.
+- A long recording shows whole minutes, not seconds: one quiet update a minute.
+- The picture stays with the power off. Sleep and power-off each leave a face behind that says what state the device is in.
+- The screen cannot be read in the dark. The green light and the beeps cover that.
+- After a sync, show the result face for 5 seconds.
 - A reminder stays on screen for 15 seconds, or until a button is pressed.
 
-Status line (small text at the bottom when not recording): battery %, files waiting in `/outbox/`, time, and "N overdue" if any.
+Status line (small text at the bottom): battery %, files waiting in `/outbox/`, time. If any tasks are overdue, the idle screen says "N overdue".
 
 Speaker: short beep on record start, double beep on stop, rising tone on sync success, low tone on failure, and a **chirrup** (two quick rising trills) for a missed deadline. Keep volume moderate on battery.
 
@@ -457,19 +467,19 @@ Returns every to-do in `tasks/` that has a `due:` date and is still open, soones
 ## 9. Build phases
 
 **Phase 1: the 30-minute version**
-- PLUS hold records a to-do WAV to SD.
-- PWR press uploads everything in `/outbox/` to the server.
+- BOOT hold records a to-do WAV to SD.
+- PWR double click uploads everything in `/outbox/` to the server.
 - Server stores the file and returns the hash; device moves matching files to `/trash/`.
-- Plain text on screen, no face yet.
+- Simple faces and text on the e-paper screen.
 - Over-the-air (OTA) firmware updates over Wi-Fi, so only the first flash needs USB.
 - Development setup: board plugged into the Jetson, Claude Code run on the Jetson so it can flash and read serial directly.
 - Starts and self-tests with no SD card (5.5).
 
 **Phase 2: SoundGeezer proper**
-- Meeting mode on BOOT.
+- Meeting mode on a PWR click.
 - Scheduled sync at 12:00 and 00:00 with deep sleep, retries, NTP.
 - Trash purge after 24 hours; all hard rules in 6.4.
-- Faces, blink, pencil wiggle, beeps.
+- Richer faces, beeps.
 - Crash recovery for `/recording/`.
 - Deadline chirrup and reminder face (6.6).
 
@@ -482,8 +492,8 @@ Returns every to-do in `tasks/` that has a `due:` date and is still open, soones
 
 **Later, if useful**
 - Opus encoding on the device to cut upload size about tenfold (large meetings over a phone hotspot).
-- Shake to wake, using the IMU.
-- Use both mics for simple noise reduction.
+- Wake for scheduled syncs with the clock chip's alarm (GPIO 5) instead of the ESP32's less accurate sleep timer.
+- Show the temperature (the board has an SHTC3 sensor).
 
 ---
 
@@ -494,7 +504,7 @@ Returns every to-do in `tasks/` that has a `due:` date and is still open, soones
 3. Tamper test: server returns a wrong hash: file stays in `/outbox/`.
 4. Set the clock forward 24 hours: trash is purged on next wake; `/outbox/` untouched.
 5. Pull power mid-recording: on next boot the file is repaired and queued.
-6. Flat battery, then charge: no purging until NTP succeeds; recordings use `NOCLOCK` names.
+6. Battery unplugged (or completely flat), then reconnected: the clock chip reports that it stopped; no purging until NTP succeeds; recordings use `NOCLOCK` names.
 7. No Wi-Fi at 12:00: retries every 30 minutes until 14:00, then sleeps to 00:00.
 8. Fill the card: trash empties first, then card-full face; no `/outbox/` file deleted.
 9. To-do markdown appears in `tasks/` with a sensible title within a few minutes of upload.

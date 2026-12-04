@@ -52,13 +52,14 @@ Waveshare says example programs are **not interchangeable** between them.
 | Chip | ESP32-S3FH4R2 | ESP32-S3-PICO-1-N8R8 |
 | Flash / PSRAM | 4MB / 2MB | 8MB / 8MB |
 
-## This is a different board from the one our firmware targets
+## How this board differs from the LCD board
 
-`firmware/` and `docs/HARDWARE.md` are written for the ESP32-S3-**LCD**-1.54.
-Read from the demo code in this folder, the e-paper board differs in almost
-every pin. Nothing here has been checked on a real board.
+The firmware was first written for the ESP32-S3-**LCD**-1.54 and then moved
+to this board. The table shows what changed, read from the demo code in this
+folder. The full, current notes are in `docs/HARDWARE.md`. Nothing here has
+been checked on a real board.
 
-| | LCD board (what `firmware/` targets) | E-paper board (this folder) |
+| | LCD board (old target) | E-paper board (what `firmware/` targets now) |
 |---|---|---|
 | Screen | 240×240 colour LCD, ST7789 | 200×200 black-and-white e-paper |
 | Screen pins | MOSI 39, SCLK 38, CS 21, DC 45, RST 40, backlight 46 | MOSI 13, SCK 12, CS 11, DC 10, RST 9, BUSY 8, screen power 6 |

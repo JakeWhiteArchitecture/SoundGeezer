@@ -38,15 +38,18 @@ void test_wav_repair_sizes_from_file_length() {  // acceptance test 5
 
 void test_one_second_minimum_for_todos() { TEST_ASSERT_EQUAL(32000, sg::kMinTodoBytes); }
 
-void test_mix_two_mics_to_mono() {
-    int16_t stereo[] = {100, 300, -200, -400, 32767, 32767, -32768, -32768};
+void test_take_one_channel_of_the_microphone() {
+    int16_t stereo[] = {100, 300, -200, -400, 32767, 1, -32768, -1};
     int16_t mono[4];
-    sg::mixStereoToMono(stereo, mono, 4);
-    TEST_ASSERT_EQUAL(200, mono[0]);
-    TEST_ASSERT_EQUAL(-300, mono[1]);
+    sg::takeChannel(stereo, mono, 4, 0);  // left
+    TEST_ASSERT_EQUAL(100, mono[0]);
+    TEST_ASSERT_EQUAL(-200, mono[1]);
     TEST_ASSERT_EQUAL(32767, mono[2]);
     TEST_ASSERT_EQUAL(-32768, mono[3]);
     TEST_ASSERT_EQUAL(32767, sg::peakLevel(mono, 4));
+    sg::takeChannel(stereo, mono, 4, 1);  // right
+    TEST_ASSERT_EQUAL(300, mono[0]);
+    TEST_ASSERT_EQUAL(-1, mono[3]);
 }
 
 // ---------------------------------------------------------------- names (5.3)
@@ -290,12 +293,90 @@ void test_ring_buffer_refuses_whole_block_when_full() {
 
 // ----------------------------------------------------------------
 
+// ---------------------------------------------------------------- clock chip (6.5)
+
+void test_clock_chip_numbers() {
+    TEST_ASSERT_EQUAL(0x59, sg::toBcd(59));
+    TEST_ASSERT_EQUAL(59, sg::fromBcd(0x59));
+    TEST_ASSERT_EQUAL(0, sg::unixFromRtc(sg::RtcTime{1970, 1, 1, 0, 0, 0}));
+    // 4 December 2026, 15:30:45 UTC
+    sg::RtcTime t{2026, 12, 4, 15, 30, 45};
+    TEST_ASSERT_EQUAL_INT64(1796398245, sg::unixFromRtc(t));
+    sg::RtcTime back = sg::rtcFromUnix(1796398245);
+    TEST_ASSERT_EQUAL(2026, back.year);
+    TEST_ASSERT_EQUAL(12, back.month);
+    TEST_ASSERT_EQUAL(4, back.day);
+    TEST_ASSERT_EQUAL(15, back.hour);
+    TEST_ASSERT_EQUAL(30, back.minute);
+    TEST_ASSERT_EQUAL(45, back.second);
+    TEST_ASSERT_EQUAL(5, sg::weekdayFromUnix(1796398245));  // a Friday
+    // leap day
+    back = sg::rtcFromUnix(sg::unixFromRtc(sg::RtcTime{2028, 2, 29, 23, 59, 59}));
+    TEST_ASSERT_EQUAL(2, back.month);
+    TEST_ASSERT_EQUAL(29, back.day);
+}
+
+void test_clock_chip_round_trip() {
+    uint8_t reg[sg::kPcf85063TimeBytes];
+    sg::encodePcf85063(1796398245, reg);
+    TEST_ASSERT_EQUAL(0x45, reg[0]);  // seconds, "stopped" flag clear
+    TEST_ASSERT_EQUAL(0x30, reg[1]);
+    TEST_ASSERT_EQUAL(0x15, reg[2]);
+    TEST_ASSERT_EQUAL(0x04, reg[3]);
+    TEST_ASSERT_EQUAL(5, reg[4]);
+    TEST_ASSERT_EQUAL(0x12, reg[5]);
+    TEST_ASSERT_EQUAL(0x26, reg[6]);
+    sg::RtcTime t;
+    TEST_ASSERT_TRUE(sg::decodePcf85063(reg, &t));
+    TEST_ASSERT_EQUAL_INT64(1796398245, sg::unixFromRtc(t));
+}
+
+void test_clock_chip_that_lost_power_is_not_trusted() {  // acceptance test 9
+    uint8_t reg[sg::kPcf85063TimeBytes];
+    sg::encodePcf85063(1796398245, reg);
+    sg::RtcTime t;
+    reg[0] |= 0x80;  // the chip's "my clock stopped" flag
+    TEST_ASSERT_FALSE(sg::decodePcf85063(reg, &t));
+    reg[0] &= 0x7F;
+    reg[5] = 0x13;  // month 13: rubbish
+    TEST_ASSERT_FALSE(sg::decodePcf85063(reg, &t));
+}
+
+// ---------------------------------------------------------------- two buttons (5.1)
+
+void test_single_click_waits_to_be_sure() {
+    sg::ClickCounter c;
+    TEST_ASSERT_EQUAL(0, c.poll(0, false));
+    c.onClick(1000);
+    TEST_ASSERT_EQUAL(0, c.poll(1100, false));  // might still become a double click
+    TEST_ASSERT_EQUAL(0, c.poll(1399, false));
+    TEST_ASSERT_EQUAL(1, c.poll(1400, false));
+    TEST_ASSERT_EQUAL(0, c.poll(1500, false));  // reported once only
+}
+
+void test_double_click() {
+    sg::ClickCounter c;
+    c.onClick(1000);
+    TEST_ASSERT_EQUAL(0, c.poll(1200, true));   // second press is down
+    TEST_ASSERT_EQUAL(0, c.poll(1600, true));   // still down: keep waiting
+    c.onClick(1650);
+    TEST_ASSERT_EQUAL(2, c.poll(1651, false));
+    TEST_ASSERT_EQUAL(0, c.poll(3000, false));
+}
+
+void test_clicks_can_be_thrown_away() {
+    sg::ClickCounter c;
+    c.onClick(1000);
+    c.reset();  // e.g. the click only dismissed a message
+    TEST_ASSERT_EQUAL(0, c.poll(5000, false));
+}
+
 int runAllTests() {
     UNITY_BEGIN();
     RUN_TEST(test_wav_header_layout);
     RUN_TEST(test_wav_repair_sizes_from_file_length);
     RUN_TEST(test_one_second_minimum_for_todos);
-    RUN_TEST(test_mix_two_mics_to_mono);
+    RUN_TEST(test_take_one_channel_of_the_microphone);
     RUN_TEST(test_recording_names);
     RUN_TEST(test_noclock_names);
     RUN_TEST(test_oldest_first_ignores_the_prefix);
@@ -315,6 +396,12 @@ int runAllTests() {
     RUN_TEST(test_overdue_wording);
     RUN_TEST(test_ring_buffer_keeps_audio_in_order);
     RUN_TEST(test_ring_buffer_refuses_whole_block_when_full);
+    RUN_TEST(test_clock_chip_numbers);
+    RUN_TEST(test_clock_chip_round_trip);
+    RUN_TEST(test_clock_chip_that_lost_power_is_not_trusted);
+    RUN_TEST(test_single_click_waits_to_be_sure);
+    RUN_TEST(test_double_click);
+    RUN_TEST(test_clicks_can_be_thrown_away);
     return UNITY_END();
 }
 

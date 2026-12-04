@@ -1,135 +1,191 @@
-# Hardware notes: Waveshare ESP32-S3-LCD-1.54
+# Hardware notes: Waveshare ESP32-S3-ePaper-1.54 (V2)
 
-Everything in the tables below was read from Waveshare's own demo code, not
-measured on a board. Source: https://github.com/waveshareteam/ESP32-S3-Touch-LCD-1.54
-(folder `examples/ESP32-S3-LCD-1.54-demo`, the non-touch version). The file each
-fact came from is given so it can be re-checked. The same numbers are in
-`firmware/include/pins.h`.
+Everything below was read from Waveshare's own demo code and schematic, not
+measured on a board. A copy of both is in this repository at
+[`vendor/waveshare-epaper-demo/`](../vendor/waveshare-epaper-demo/), and the
+file each fact came from is given so it can be re-checked. The same numbers
+are in `firmware/include/pins.h`.
 
-**This page is about the LCD board.** The e-paper board
-(ESP32-S3-ePaper-1.54) has different pins, two buttons instead of three, one
-microphone and a real clock chip. See the comparison table in
-[`vendor/waveshare-epaper-demo/README.md`](../vendor/waveshare-epaper-demo/README.md).
+- Waveshare's instructions: https://docs.waveshare.com/ESP32-S3-ePaper-1.54
+- Their code: https://github.com/waveshareteam/ESP32-S3-ePaper-1.54
+- The schematic in the vendor folder is for the touch version of the board.
+  Waveshare does not publish a separate one for the non-touch board; the only
+  difference should be the touch connector (GPIO 7 and 21).
 
 **Still to confirm on the real board** is listed at the bottom.
 
-## Chip and build settings
+## Which version
 
-From `Arduino-3.2.0/ESP32-S3-LCD-1.54-Arduino-Setting.png`:
+There are two hardware versions and Waveshare says code is not
+interchangeable between them. The firmware here is built for **V2**.
+
+| | V1 | V2 |
+|---|---|---|
+| How to tell | No mark | "V2" printed on the back or the top-left of the circuit board |
+| Chip | ESP32-S3FH4R2 | ESP32-S3-PICO-1-N8R8 |
+| Flash / PSRAM | 4MB / 2MB | 8MB / 8MB |
+
+## Chip and build settings
 
 | Setting | Value |
 |---|---|
 | Board | ESP32S3 Dev Module |
-| Arduino core | 3.2.0 (the demos are written for this) |
+| Arduino core | 3.2.0 |
 | USB CDC On Boot | Enabled |
 | USB Mode | Hardware CDC and JTAG |
-| Flash | 16MB, QIO 80MHz |
+| Flash | 8MB, QIO |
 | PSRAM | OPI PSRAM (8MB) |
-| Upload | UART0 / Hardware CDC, 921600 |
+| Partition table | `default_8MB.csv` (two app slots, so over-the-air updates work) |
 
 The USB-C port is the ESP32-S3's built-in USB. There is no USB-to-serial chip.
 USB ID `303a:1001`. See [USB_VIRTUALBOX.md](USB_VIRTUALBOX.md).
 
 ## Pins
 
-| Function | GPIO | Source file |
+Short names for the source files, all under
+`vendor/waveshare-epaper-demo/examples/Arduino/`:
+**config** = `07_BATT_PWR_Test/user_config.h`,
+**audio** = `08_Audio_Test/src/codec_board/board_cfg.h`,
+**sd** = `04_SD_Card/sdcard_bsp.cpp`,
+**adc** = `01_ADC_Test/adc_bsp.cpp`,
+**sleep** = `11_RTC_Sleep_Test/src/power/board_power_bsp.cpp`.
+Every pin was also checked against the schematic.
+
+| Function | GPIO | Source |
 |---|---|---|
 | **Buttons** (pressed = low) | | |
-| BOOT (left) | 0 | `ESP-IDF-5.5.1/02_button_example/main/main.c` |
-| PWR (middle) | 5 | same |
-| PLUS (right) | 4 | same |
+| BOOT | 0 | config |
+| PWR | 18 | config |
 | **Power** | | |
-| Battery power hold (high = stay on) | 2 | `01_factory/components/esp_bsp/bsp_power_manager.c` |
-| Charging detect (low = charging) | 3 | same |
-| Battery voltage (ADC, reading × 3) | 1 | same |
-| **Display** ST7789 240×240, SPI | | |
-| MOSI | 39 | `Arduino-3.2.0/examples/04_gfx_helloworld` |
-| SCLK | 38 | same |
-| CS | 21 | same |
-| DC | 45 | same |
-| RST | 40 | same |
-| Backlight (high = on) | 46 | same |
-| **I2C** (codecs and IMU) | | |
-| SDA | 42 | `Arduino-3.2.0/examples/10_esp_sr` |
-| SCL | 41 | same |
-| **I2S audio** (shared by mic ADC and speaker DAC) | | |
-| MCLK | 8 | `10_esp_sr`, `01_i2s_audio` |
-| BCLK | 9 | same |
-| WS / LRCK | 10 | same |
-| DIN (from ES7210 mics) | 11 | `10_esp_sr` |
-| DOUT (to ES8311 speaker DAC) | 12 | `01_i2s_audio` |
-| Speaker amplifier enable (high = on) | 7 | `01_i2s_audio` |
-| **microSD**, SD_MMC 4-bit | | |
-| CLK | 16 | `Arduino-3.2.0/examples/07_sd_card_test` |
-| CMD | 15 | same |
-| D0 / D1 / D2 / D3 | 17 / 18 / 13 / 14 | same |
+| Battery power hold (high = stay on) | 17 | config, schematic `BAT_Control` |
+| Battery voltage (ADC, reading × 2) | 4 | adc, schematic `BAT_ADC` |
+| Screen supply (low = on) | 6 | config, schematic `EPD3V3_EN` |
+| Sound chip and amplifier supply (low = on) | 42 | config, schematic `PA_EN` |
+| Green light (low = on) | 3 | schematic `LED_G` |
+| Clock chip alarm (low = alarm) | 5 | sleep, schematic `RTC_INT` |
+| **E-paper screen** 200×200, SPI | | |
+| MOSI | 13 | config |
+| SCK | 12 | config |
+| CS | 11 | config |
+| DC | 10 | config |
+| RST | 9 | config |
+| BUSY (high = busy) | 8 | config |
+| **I2C** (sound chip, clock chip, sensor) | | |
+| SDA | 47 | config |
+| SCL | 48 | config |
+| **I2S audio** | | |
+| MCLK | 14 | audio |
+| BCLK | 15 | audio |
+| WS / LRCK | 38 | audio |
+| DIN (from the microphone) | 16 | audio |
+| DOUT (to the speaker) | 45 | audio |
+| Speaker amplifier enable (high = on) | 46 | audio |
+| **microSD**, SD_MMC with one data wire | | |
+| CLK | 39 | sd |
+| CMD | 41 | sd |
+| D0 | 40 | sd |
 
-I2C addresses: ES7210 (microphones) `0x40`, ES8311 (speaker) `0x18`.
+I2C addresses: ES8311 sound chip `0x18`, PCF85063 clock chip `0x51`, SHTC3
+temperature and humidity sensor `0x70`.
+
+Not connected to the ESP32: the charger's status (so the firmware cannot tell
+whether the battery is charging), and SD card data wires 1 to 3 (so the card
+runs in the slower "1-bit" mode, which is plenty for 32KB of audio a second).
+
+## The lights beside the USB socket
+
+One part holding two lights (schematic part `L2`):
+
+- **Red** is wired to the charger chip (ETA6098 `STAT`). The firmware cannot
+  control or read it. It shows charging.
+- **Green** is on GPIO 3 and belongs to the firmware.
+
+Red and green on together look yellow. Waveshare's factory firmware blinks
+the green light a few times a second (`LED_PIN` in
+`examples/ESP-IDF/V2/11_FactoryProgram/components/app/user_app.cpp`), so
+with the red light on the pair appears to **flash yellow and red**. That is
+what Jake's board was doing out of the box; it is normal. SoundGeezer uses
+the green light as a "recording" light instead.
 
 ## The power button and battery
 
-The factory firmware drives GPIO 2 high at start-up and drives it low when PWR
-is long-pressed. So on battery:
+From the schematic's `VBAT` block:
 
-- Pressing PWR switches the board on. The firmware must set GPIO 2 high
-  straight away or the board switches off again when the button is released.
-- Setting GPIO 2 low is "power off".
-- **Deep sleep:** GPIO 2 has to be held high through deep sleep
-  (`gpio_hold_en` + `gpio_deep_sleep_hold_en`), or the board will cut its own
-  power and the timed wake for the 12:00 / 00:00 sync will never happen.
-- GPIO 0, 4 and 5 are all RTC-capable, so all three buttons can wake the chip
-  from deep sleep.
+- Pressing PWR connects the battery to the board directly, for as long as it
+  is held, and pulls GPIO 18 low so the firmware can read it.
+- GPIO 17 high keeps the battery connected after PWR is let go. The firmware
+  sets it high first thing. Setting it low is "power off": the board dies as
+  soon as PWR is released.
+- On USB power the board is powered whatever GPIO 17 does, and the battery
+  is disconnected from the board's supply while it charges.
+- **Deep sleep:** GPIO 17 has to be frozen high through deep sleep
+  (`gpio_hold_en`), or the board cuts its own power and the timed wake for
+  the 12:00 / 00:00 sync never happens. Waveshare's sleep example does the
+  same. The firmware also freezes the screen and sound supplies off.
+- GPIO 0 and 18 can both wake the chip from deep sleep.
 
-Battery level in the factory firmware: voltage = ADC millivolts × 3, then
-below 3.52V = 1%, 3.64V = 20%, 3.76V = 40%, 3.88V = 60%, 4.0V = 80%, else 100%.
+Battery voltage: two 200K resistors halve it, so volts = ADC millivolts × 2.
+The firmware turns that into coarse steps: below 3.52V = 1%, 3.64V = 20%,
+3.76V = 40%, 3.88V = 60%, 4.0V = 80%, else 100%.
 
-## Microphones
+## The clock chip
 
-The ES7210 is set up in the demo for 16kHz, 16-bit, standard I2S, MCLK = 256 ×
-sample rate, 30dB mic gain, mic bias 2.87V, and read as stereo (two mics). That
-is exactly the format SoundGeezer wants before averaging to mono. The driver
-files `es7210.cpp/.h` in the demo are Espressif's (Apache-2.0) and are copied
-into `firmware/lib/es7210/`.
+A PCF85063 with its own crystal. It is powered from the battery directly
+(through a diode, not through the power switch), so it keeps the time while
+the board is off or asleep. Unplug the battery and it stops.
 
-## What the schematic adds
+The chip sets a flag when its clock has stopped. The firmware reads that flag
+at start-up: flag set means the time is unknown until the next sync. The chip
+is kept on UTC and corrected from the internet at every sync.
 
-Waveshare's schematic for the non-touch board
-(https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.54/ESP32-S3-LCD-1.54-Schematic.pdf)
-confirms the power pins above and adds:
+Its alarm output is on GPIO 5 and could wake the board from deep sleep more
+accurately than the ESP32's own timer. Not used yet.
 
-- **Indicator light: the schematic is incomplete.** It shows no power or
-  charging LED, and Waveshare's instruction pages do not mention one. But the
-  real board has a small LED beside the USB-C socket (seen on Jake's board,
-  flashing yellow and red on USB power with no battery connected). The likely
-  cause is the charger chip (ETA6098) starting and stopping a charge because
-  there is no battery; that is typical charger behaviour, not something
-  Waveshare documents. Expect it to settle once a battery is plugged in.
-  With no battery, `CHG_STAT` (GPIO 3) and the battery voltage reading are
-  not meaningful.
-- **No RTC chip.** Nothing but the ESP32-S3's own internal RTC, so the
-  requirements' assumption (clock from NTP) is right. The "RTC" in the demo
-  repo's README is not a separate chip.
-- **Battery divider** is 200K over 100K, which is where the "reading x 3"
-  comes from.
-- **PWR button** (`KEY_PWR`, GPIO 5) also switches the battery supply on
-  directly while held; `BAT_EN` (GPIO 2) then keeps it on through a transistor.
-  On USB power the board is powered regardless of GPIO 2.
+## The e-paper screen
 
-Waveshare's notes on its factory firmware: on battery, long-press the middle
-button to power on, and long-press again and release to power off;
-double-click the middle button to turn the screen off and on. Its first page
-cycles the whole screen through red, green and blue.
+A 1.54 inch, 200×200, black-and-white panel with an SSD1681 controller. The
+firmware's driver (`firmware/src/epd_panel.cpp`) follows the command sequence
+in Waveshare's
+`07_BATT_PWR_Test/src/display/epaper_driver_bsp.cpp`, including the two
+waveform tables, which were compared byte for byte.
+
+| | Full refresh | Partial refresh |
+|---|---|---|
+| Looks like | Whole screen flashes black and white | Picture just changes |
+| Takes (typical for this kind of panel; not measured here) | About 2 seconds | About a third of a second |
+| Ghosting | Clears it | Adds a little each time |
+
+The screen has its own supply switch (GPIO 6). With it off the picture
+stays. After the supply has been off, the first update must be a full one.
+
+## Sound
+
+One ES8311 chip does both directions. The microphone is an ordinary analogue
+one wired to the chip's input; the speaker is driven through a small
+amplifier with its own enable pin (GPIO 46).
+
+GPIO 42 switches the supply for the amplifier **and** the sound chip's
+digital side. Waveshare's examples switch it on before touching I2C at all,
+even for the clock chip, so the firmware does too.
+
+The chip sends 16kHz, 16-bit stereo over I2S; the firmware keeps the left
+channel. Microphone gain is the chip's built-in 30dB plus 12dB, a guess to be
+tuned (`kMicGain` in `firmware/src/audio_io.cpp`).
 
 ## Still to confirm on the real board
 
-1. **Which physical button is which.** The demo calls GPIO 5 the middle "PWR"
-   button and GPIO 4 the right "PLUS" button. Check with the firmware's
-   self-test screen (it shows each button as it is pressed).
-2. **Does GPIO 5 read the PWR button while running on battery**, and does the
-   board power on from USB without pressing PWR?
-3. **Deep sleep on battery** with GPIO 2 held: does the board stay on and wake
-   on the timer?
-4. **SD card detect.** No card-detect pin is used in the demos, so "no card"
-   is detected by the mount failing.
-5. **Speaker volume** that is comfortable for the beeps and the reminder
-   chirrup.
+1. **The screen works and is the right way up.** If not: `kRotation` in
+   `firmware/src/screen.cpp`.
+2. **Which physical button is BOOT and which is PWR.** The self-test screen
+   shows each as it is pressed.
+3. **Microphone level and channel.** `kMicGain` and `kMicChannel` in
+   `firmware/src/audio_io.cpp`.
+4. **The green light's sense** (the schematic says low = on).
+5. **SD card in 1-bit mode** mounts and keeps up with a long recording.
+6. **Deep sleep on battery** with GPIO 17 frozen: does the board stay on and
+   wake on the timer?
+7. **How long a partial refresh really takes**, and how many can be done
+   before the ghosting needs a clean redraw (`kPartialsBeforeClean`).
+8. **Speaker volume** that is comfortable for the beeps and the chirrup.
+9. **SD card detect.** No card-detect pin is used, so "no card" is detected
+   by the mount failing.

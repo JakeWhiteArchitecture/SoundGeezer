@@ -1,0 +1,243 @@
+#include "epd_panel.h"
+
+#include <SPI.h>
+
+#include "pins.h"
+
+// The command sequences and the two "waveform" tables below follow Waveshare's
+// driver for this panel (the 1.54 inch V2 e-paper, SSD1681 controller):
+// vendor/waveshare-epaper-demo/examples/Arduino/07_BATT_PWR_Test/src/display/epaper_driver_bsp.cpp
+// The differences: this uses Arduino's SPI, and waiting for the screen has a
+// time limit so a missing or unpowered screen cannot freeze the recorder.
+
+namespace {
+
+// Waveform for a full refresh (the flashing kind).
+const uint8_t kWaveFull[159] = {
+    0x80, 0x48, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x40, 0x48, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x48, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x40, 0x48, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x0A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x01, 0x00, 0x08, 0x01, 0x00, 0x02,
+    0x0A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x00, 0x00, 0x00,
+    0x22, 0x17, 0x41, 0x00, 0x32, 0x20,
+};
+
+// Waveform for a partial refresh (the quick, no-flash kind).
+const uint8_t kWavePartial[159] = {
+    0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x40, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x00, 0x00, 0x00,
+    0x02, 0x17, 0x41, 0xB0, 0x32, 0x28,
+};
+
+using epd::kHeight;
+using epd::kWidth;
+
+enum class State { Asleep, ReadyForFull, ReadyForPartial };
+State g_state = State::Asleep;
+bool g_hasBaseImage = false;  // a partial refresh needs a full one before it
+
+const uint32_t kBusyTimeoutMs = 8000;
+const SPISettings kSpi(4000000, MSBFIRST, SPI_MODE0);
+
+// The screen holds BUSY high while it is working.  False if it never finishes.
+bool waitWhileBusy() {
+    uint32_t start = millis();
+    while (digitalRead(PIN_EPD_BUSY) == HIGH) {
+        if (millis() - start > kBusyTimeoutMs) return false;
+        delay(5);
+    }
+    return true;
+}
+
+void command(uint8_t value) {
+    SPI.beginTransaction(kSpi);
+    digitalWrite(PIN_EPD_DC, LOW);
+    digitalWrite(PIN_EPD_CS, LOW);
+    SPI.transfer(value);
+    digitalWrite(PIN_EPD_CS, HIGH);
+    SPI.endTransaction();
+}
+
+void data(const uint8_t* bytes, size_t length) {
+    SPI.beginTransaction(kSpi);
+    digitalWrite(PIN_EPD_DC, HIGH);
+    digitalWrite(PIN_EPD_CS, LOW);
+    SPI.writeBytes(bytes, length);
+    digitalWrite(PIN_EPD_CS, HIGH);
+    SPI.endTransaction();
+}
+
+void data(uint8_t value) { data(&value, 1); }
+
+void hardwareReset() {
+    digitalWrite(PIN_EPD_RST, HIGH);
+    delay(50);
+    digitalWrite(PIN_EPD_RST, LOW);
+    delay(20);
+    digitalWrite(PIN_EPD_RST, HIGH);
+    delay(50);
+}
+
+bool loadWaveform(const uint8_t* wave) {
+    command(0x32);
+    data(wave, 153);
+    if (!waitWhileBusy()) return false;
+    command(0x3F);
+    data(wave[153]);
+    command(0x03);  // gate voltage
+    data(wave[154]);
+    command(0x04);  // source voltages
+    data(wave[155]);
+    data(wave[156]);
+    data(wave[157]);
+    command(0x2C);  // VCOM
+    data(wave[158]);
+    return true;
+}
+
+bool prepareFull() {
+    hardwareReset();
+    if (!waitWhileBusy()) return false;
+    command(0x12);  // software reset
+    if (!waitWhileBusy()) return false;
+
+    command(0x01);  // driver output control: 200 lines
+    data(0xC7);
+    data(0x00);
+    data(0x01);
+
+    command(0x11);  // data entry mode
+    data(0x01);
+
+    command(0x44);  // picture memory window, across: bytes 0..24
+    data(0x00);
+    data((kWidth - 1) >> 3);
+    command(0x45);  // picture memory window, down: line 199 back to 0
+    data((kHeight - 1) & 0xFF);
+    data((kHeight - 1) >> 8);
+    data(0x00);
+    data(0x00);
+
+    command(0x3C);  // border
+    data(0x01);
+
+    command(0x18);  // use the built-in temperature sensor
+    data(0x80);
+
+    command(0x22);  // load temperature and waveform settings
+    data(0xB1);
+    command(0x20);
+
+    command(0x4E);  // start writing at the first byte...
+    data(0x00);
+    command(0x4F);  // ...of line 199
+    data((kHeight - 1) & 0xFF);
+    data((kHeight - 1) >> 8);
+    if (!waitWhileBusy()) return false;
+
+    if (!loadWaveform(kWaveFull)) return false;
+    g_state = State::ReadyForFull;
+    return true;
+}
+
+bool preparePartial() {
+    hardwareReset();
+    if (!waitWhileBusy()) return false;
+    if (!loadWaveform(kWavePartial)) return false;
+
+    command(0x37);
+    const uint8_t option[10] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00};
+    data(option, sizeof(option));
+
+    command(0x3C);  // border
+    data(0x80);
+
+    command(0x22);
+    data(0xC0);
+    command(0x20);
+    if (!waitWhileBusy()) return false;
+    g_state = State::ReadyForPartial;
+    return true;
+}
+
+}  // namespace
+
+namespace epd {
+
+void begin() {
+    pinMode(PIN_EPD_BUSY, INPUT);
+    for (int pin : {PIN_EPD_RST, PIN_EPD_DC, PIN_EPD_CS}) {
+        digitalWrite(pin, HIGH);
+        pinMode(pin, OUTPUT);
+    }
+    SPI.begin(PIN_EPD_SCK, -1 /* nothing to read back */, PIN_EPD_MOSI, -1);
+    g_state = State::Asleep;
+    g_hasBaseImage = false;
+}
+
+bool fullRefresh(const uint8_t* frame) {
+    if (!prepareFull()) return false;
+    // The picture goes into both of the panel's memories, so that later
+    // partial refreshes know what is already on the glass.
+    command(0x24);
+    data(frame, kFrameBytes);
+    command(0x26);
+    data(frame, kFrameBytes);
+    command(0x22);
+    data(0xC7);
+    command(0x20);
+    if (!waitWhileBusy()) return false;
+    g_hasBaseImage = true;
+    return true;
+}
+
+bool partialRefresh(const uint8_t* frame) {
+    if (!g_hasBaseImage) return fullRefresh(frame);
+    if (g_state != State::ReadyForPartial && !preparePartial()) return false;
+    command(0x24);
+    data(frame, kFrameBytes);
+    command(0x22);
+    data(0xCF);
+    command(0x20);
+    return waitWhileBusy();
+}
+
+void sleep() {
+    if (g_state == State::Asleep) return;
+    command(0x10);  // deep sleep mode 1: the picture memory is kept
+    data(0x01);
+    delay(10);
+    g_state = State::Asleep;
+    g_hasBaseImage = false;  // the supply may be cut next, which loses it
+}
+
+}  // namespace epd
