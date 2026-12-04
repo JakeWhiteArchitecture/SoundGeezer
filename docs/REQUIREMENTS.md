@@ -9,7 +9,7 @@ Based on the "private AI note taker" idea (ESP32 recorder plus local AI server),
 > - Renamed to SoundGeezer throughout (project, `source:` value, example URLs, Syncthing folder name). File name prefixes `TODO_`, `MEET_`, `NOTE_` are unchanged.
 > - **New: deadline chirrup and reminder** (6.6, 8.9, a new face row in 7, acceptance tests 19 to 22).
 > - **New: running with no SD card** (5.5, acceptance test 23).
-> - Section 2 updated with what Waveshare's demo code shows: pins are known, PWR is a power latch, and there is no RTC chip and no indicator light. Details in [HARDWARE.md](HARDWARE.md).
+> - Section 2 updated with what Waveshare's demo code shows: pins are known, PWR is a power latch, and there is no RTC chip. Details in [HARDWARE.md](HARDWARE.md).
 > - Small clarifications marked *(clarified)* where the original left a gap.
 
 ---

@@ -92,10 +92,15 @@ Waveshare's schematic for the non-touch board
 (https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.54/ESP32-S3-LCD-1.54-Schematic.pdf)
 confirms the power pins above and adds:
 
-- **No indicator lights.** There is no power LED and no charging LED anywhere
-  on the schematic. The charger chip (ETA6098) reports its status only to
-  GPIO 3. The only "LED" nets are the screen backlight. Waveshare's
-  instruction pages do not mention a light either.
+- **Indicator light: the schematic is incomplete.** It shows no power or
+  charging LED, and Waveshare's instruction pages do not mention one. But the
+  real board has a small LED beside the USB-C socket (seen on Jake's board,
+  flashing yellow and red on USB power with no battery connected). The likely
+  cause is the charger chip (ETA6098) starting and stopping a charge because
+  there is no battery; that is typical charger behaviour, not something
+  Waveshare documents. Expect it to settle once a battery is plugged in.
+  With no battery, `CHG_STAT` (GPIO 3) and the battery voltage reading are
+  not meaningful.
 - **No RTC chip.** Nothing but the ESP32-S3's own internal RTC, so the
   requirements' assumption (clock from NTP) is right. The "RTC" in the demo
   repo's README is not a separate chip.
