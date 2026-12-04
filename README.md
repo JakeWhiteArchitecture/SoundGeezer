@@ -17,6 +17,7 @@ done, the recorder chirrups and shows a reminder.
 | [server/](server/) | The home server (Python, FastAPI) | Upload and reminders work and are tested. Transcription is a skeleton |
 | [firmware/](firmware/) | The recorder firmware (PlatformIO) | Written, **never compiled for the board or run on it**. See its README |
 | [tools/fake_device.py](tools/fake_device.py) | A pretend recorder for testing the server | Works |
+| [vendor/waveshare-demo/](vendor/waveshare-demo/) | Waveshare's own example code, factory firmware and schematic for the board | Reference copy, unchanged. Not part of our build |
 
 ## Try the server (no recorder needed)
 

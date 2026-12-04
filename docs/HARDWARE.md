@@ -6,6 +6,9 @@ measured on a board. Source: https://github.com/waveshareteam/ESP32-S3-Touch-LCD
 fact came from is given so it can be re-checked. The same numbers are in
 `firmware/include/pins.h`.
 
+A copy of that demo folder, the factory firmware and the schematic is kept in
+this repository at [`vendor/waveshare-demo/`](../vendor/waveshare-demo/).
+
 **Still to confirm on the real board** is listed at the bottom.
 
 ## Chip and build settings
