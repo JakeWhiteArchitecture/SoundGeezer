@@ -1,0 +1,31 @@
+[project]
+name = "soundgeezer-server"
+version = "0.1.0"
+description = "Home server for the SoundGeezer pocket recorder: receive, verify, transcribe, write markdown."
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "pydantic-settings>=2.2",
+]
+
+[project.optional-dependencies]
+# pip install -e ".[dev]"      -> tools for running the tests
+dev = ["pytest>=8", "httpx>=0.27"]
+# pip install -e ".[llm]"      -> talk to the local LLM (phase 3)
+llm = ["httpx>=0.27"]
+# pip install -e ".[caldav]"   -> phone reminders (requirements 8.7)
+caldav = ["caldav>=1.3"]
+
+[project.scripts]
+soundgeezer-server = "soundgeezer_server.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["soundgeezer_server"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

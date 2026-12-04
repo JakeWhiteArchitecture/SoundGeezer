@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Server secrets and data (never commit these)
+.env
+server/data/
+
+# Pretend SD card made by tools/fake_device.py
+fake_sd_card/
+
+# PlatformIO build output
+firmware/.pio/
+firmware/.vscode/
+firmware/test/host_build/
+
+# Firmware secrets (Wi-Fi passwords, token) - copy secrets.example.h to secrets.h
+firmware/include/secrets.h
+firmware/sd_card/config.json
+firmware/sd_card/ca.pem
