@@ -18,6 +18,7 @@ is needed on Linux or macOS.
 |---|---|
 | USB vendor ID | `303a` (Espressif) |
 | USB product ID | `1001` normally ("USB JTAG/serial debug unit") |
+| USB speed | USB 2.0 full-speed (12 Mbit/s). It is not a USB 3 device. |
 | Linux device | `/dev/ttyACM0` (driver `cdc_acm`, built into normal kernels) |
 | Windows device | a `COMx` port ("USB Serial Device" / "USB JTAG/serial debug unit") |
 
@@ -50,6 +51,10 @@ If nothing appears on the host:
 1. VM Settings → USB → tick **Enable USB Controller** → choose
    **USB 3.0 (xHCI)**. VirtualBox 7 has this built in. VirtualBox 6 needs the
    Extension Pack of exactly the same version.
+   The board itself is a USB 2.0 full-speed device, so any controller type
+   can carry it. If xHCI gives trouble (device attaches then drops, or never
+   appears in the guest), shut the VM down and try **USB 2.0 (EHCI)**, then
+   **USB 1.1 (OHCI)**. The physical socket on the host does not matter.
 2. Add a USB filter with **only the Vendor ID** filled in: `303a`. Leave
    Product ID, Revision, Serial, Manufacturer and Port blank. A filter with a
    product ID or serial number loses the board when it re-enumerates.
