@@ -22,6 +22,14 @@ is needed on Linux or macOS.
 | Linux device | `/dev/ttyACM0` (driver `cdc_acm`, built into normal kernels) |
 | Windows device | a `COMx` port ("USB Serial Device" / "USB JTAG/serial debug unit") |
 
+**Drivers.** None needed on Linux, macOS or Windows 10/11: the board is a
+standard USB serial (CDC ACM) device. Windows 7/8 need Espressif's driver. On
+Windows a second "USB JTAG/serial debug unit" entry may show a warning triangle;
+that is the debug interface, which flashing does not use. For VirtualBox
+passthrough the host needs no driver at all. What matters is the guest, and a
+Linux guest has `cdc_acm` built in (`sudo modprobe cdc_acm` on a stripped-down
+kernel).
+
 The product ID is `1001` both when the firmware is running and in download
 mode, as long as the firmware uses the default USB mode (ours does). The board
 still **disconnects and reconnects** every time it resets, which is what trips

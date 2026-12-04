@@ -1,0 +1,18 @@
+{
+  "wifi": [
+    {"ssid": "Office", "password": "..."},
+    {"ssid": "Home", "password": "..."},
+    {"ssid": "Jake's phone", "password": "..."}
+  ],
+  "server_url": "https://soundgeezer.example.com/upload",
+  "lan_server_url": "http://192.168.1.50:8765/upload",
+  "token": "long-random-string",
+  "timezone": "GMT0BST,M3.5.0/1,M10.5.0",
+  "sync_times": ["12:00", "00:00"],
+  "retry_interval_min": 30,
+  "retry_window_min": 120,
+  "trash_hours": 24,
+  "quiet_hours": ["22:00", "07:00"],
+  "ota_password": "another-random-string",
+  "ota_window_s": 120
+}
