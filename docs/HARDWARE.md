@@ -86,21 +86,45 @@ is exactly the format SoundGeezer wants before averaging to mono. The driver
 files `es7210.cpp/.h` in the demo are Espressif's (Apache-2.0) and are copied
 into `firmware/lib/es7210/`.
 
+## What the schematic adds
+
+Waveshare's schematic for the non-touch board
+(https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.54/ESP32-S3-LCD-1.54-Schematic.pdf)
+confirms the power pins above and adds:
+
+- **Indicator light: the schematic is incomplete.** It shows no power or
+  charging LED, and Waveshare's instruction pages do not mention one. But the
+  real board has a small LED beside the USB-C socket (seen on Jake's board,
+  flashing yellow and red on USB power with no battery connected). The likely
+  cause is the charger chip (ETA6098) starting and stopping a charge because
+  there is no battery; that is typical charger behaviour, not something
+  Waveshare documents. Expect it to settle once a battery is plugged in.
+  With no battery, `CHG_STAT` (GPIO 3) and the battery voltage reading are
+  not meaningful.
+- **No RTC chip.** Nothing but the ESP32-S3's own internal RTC, so the
+  requirements' assumption (clock from NTP) is right. The "RTC" in the demo
+  repo's README is not a separate chip.
+- **Battery divider** is 200K over 100K, which is where the "reading x 3"
+  comes from.
+- **PWR button** (`KEY_PWR`, GPIO 5) also switches the battery supply on
+  directly while held; `BAT_EN` (GPIO 2) then keeps it on through a transistor.
+  On USB power the board is powered regardless of GPIO 2.
+
+Waveshare's notes on its factory firmware: on battery, long-press the middle
+button to power on, and long-press again and release to power off;
+double-click the middle button to turn the screen off and on. Its first page
+cycles the whole screen through red, green and blue.
+
 ## Still to confirm on the real board
 
 1. **Which physical button is which.** The demo calls GPIO 5 the middle "PWR"
-   button and GPIO 4 the right "PLUS" button. Check with
-   `firmware` self-test screen (it shows each button as it is pressed).
+   button and GPIO 4 the right "PLUS" button. Check with the firmware's
+   self-test screen (it shows each button as it is pressed).
 2. **Does GPIO 5 read the PWR button while running on battery**, and does the
    board power on from USB without pressing PWR?
 3. **Deep sleep on battery** with GPIO 2 held: does the board stay on and wake
    on the timer?
-4. **RTC chip.** The demo repo's README lists "an RTC" among the board's
-   features, but no demo uses one and no RTC driver is in the examples. The
-   requirements assume no RTC chip (clock set by NTP). If there is one on the
-   I2C bus it would keep time through a flat-battery recovery; run an I2C scan
-   to find out (`0x51` would be a PCF85063/PCF8563).
-5. **SD card detect.** No card-detect pin is used in the demos, so "no card"
+4. **SD card detect.** No card-detect pin is used in the demos, so "no card"
    is detected by the mount failing.
-6. **Speaker volume** that is comfortable for the beeps and the reminder
+5. **Speaker volume** that is comfortable for the beeps and the reminder
    chirrup.

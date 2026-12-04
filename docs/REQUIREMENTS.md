@@ -9,7 +9,7 @@ Based on the "private AI note taker" idea (ESP32 recorder plus local AI server),
 > - Renamed to SoundGeezer throughout (project, `source:` value, example URLs, Syncthing folder name). File name prefixes `TODO_`, `MEET_`, `NOTE_` are unchanged.
 > - **New: deadline chirrup and reminder** (6.6, 8.9, a new face row in 7, acceptance tests 19 to 22).
 > - **New: running with no SD card** (5.5, acceptance test 23).
-> - Section 2 updated with what Waveshare's demo code shows: pins are known, PWR is a power latch, and the board may have an RTC chip. Details in [HARDWARE.md](HARDWARE.md).
+> - Section 2 updated with what Waveshare's demo code shows: pins are known, PWR is a power latch, and there is no RTC chip. Details in [HARDWARE.md](HARDWARE.md).
 > - Small clarifications marked *(clarified)* where the original left a gap.
 
 ---
@@ -44,7 +44,7 @@ Out of scope: anything that reads or acts on the `tasks/` folder. That is a sepa
 
 **Pins, buttons and power latch:** taken from the Waveshare demo code and written up in [HARDWARE.md](HARDWARE.md). The PWR button **is** tied to power-latch circuitry: the firmware holds GPIO 2 high to stay on and drops it to power off. Docs: https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.54 (same board, the touch is the only difference).
 
-**RTC chip: unconfirmed.** The original assumption stands: the clock is set by NTP at each sync and kept by the ESP32's internal RTC through deep sleep. If the battery goes flat, the clock is invalid until the next successful sync (see 6.4). Waveshare's repo README mentions an RTC, but no demo uses one; if an I2C scan finds one, it can be added later to survive a flat battery.
+**No RTC chip** (confirmed from the schematic). The clock is set by NTP at each sync and kept by the ESP32's internal RTC through deep sleep. If the battery goes flat, the clock is invalid until the next successful sync (see 6.4).
 
 ---
 
