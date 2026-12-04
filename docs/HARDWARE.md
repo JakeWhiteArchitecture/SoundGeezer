@@ -89,8 +89,8 @@ into `firmware/lib/es7210/`.
 ## Still to confirm on the real board
 
 1. **Which physical button is which.** The demo calls GPIO 5 the middle "PWR"
-   button and GPIO 4 the right "PLUS" button. Check with
-   `firmware` self-test screen (it shows each button as it is pressed).
+   button and GPIO 4 the right "PLUS" button. Check with the firmware's
+   self-test screen (it shows each button as it is pressed).
 2. **Does GPIO 5 read the PWR button while running on battery**, and does the
    board power on from USB without pressing PWR?
 3. **Deep sleep on battery** with GPIO 2 held: does the board stay on and wake
