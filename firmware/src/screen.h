@@ -1,38 +1,39 @@
-// The 240x240 screen (requirements section 7).
+// The e-paper screen (requirements section 7).
 //
-// PHASE 1: plain text.  Every screen is one "face" (a mood, shown as a colour)
-// plus a title, two lines of detail and a status line.
-// PHASE 2 replaces the drawing inside screen.cpp with the real faces - the
-// rest of the firmware already says which face it wants, so nothing else
-// needs to change.
+// E-paper is slow: a change takes a third of a second, a clean redraw two
+// seconds.  So the screen has its own background task.  The rest of the
+// firmware just says what it wants shown and carries on; recording and
+// buttons never wait for the screen.
+//
+// What gets drawn is in screen_draw.cpp.  How it reaches the glass is in
+// epd_panel.cpp.
 #pragma once
 
 #include <Arduino.h>
 
-enum class Face {
-    Idle,           // asleep / waiting
-    TodoListening,  // recording a to-do
-    LongRecording,  // recording a meeting or note
-    Syncing,
-    AllSynced,
-    Error,          // card full, sync failed
-    Reminder,       // a deadline has passed
-    NoCard,
-};
+#include "screen_draw.h"  // the Face names
 
 namespace screen {
 
+// Start the screen task.  The screen supply must be on (power::begin()).
 bool begin();
-void backlight(bool on);
 
-// Show a face.  Only redraws when something has changed, so it is safe to
-// call on every pass of loop().
+// Say what the screen should show.  Returns at once; the picture follows.
+// Safe to call on every pass of loop(): nothing happens unless it changed.
 void show(Face face, const char* title, const char* line1 = "", const char* line2 = "");
 
-// Small text along the bottom: battery, files waiting, time, overdue count.
+// Text along the bottom: battery, files waiting, time.
 void status(const char* text);
 
-// A horizontal bar, 0..100 (microphone level in the self-test).
+// A horizontal bar, 0..100 (microphone level in the self-test).  -1 hides it.
 void levelBar(int percent);
+
+// Wait until the picture on the glass is up to date (or the time runs out).
+bool waitUntilShown(uint32_t timeoutMs = 6000);
+
+// Before sleeping or switching off: finish drawing, do one clean redraw so
+// the picture left behind has no ghosts, then power the screen down.  The
+// picture stays on the glass with no power at all.
+void powerDown();
 
 }  // namespace screen

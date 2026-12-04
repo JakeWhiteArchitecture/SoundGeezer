@@ -1,22 +1,29 @@
 // SoundGeezer firmware - the main program.
+// For the Waveshare ESP32-S3-ePaper-1.54 (V2).
 //
 // PHASE 1 (this file): record to-dos and long recordings to the SD card, sync
-// them to the server on a PWR press, plain text on screen, over-the-air
+// them to the server, simple faces on the e-paper screen, over-the-air
 // updates, and a self-test screen when there is no SD card.
 //
 // PHASE 2 hooks already here: scheduled sync with deep sleep (switch on with
-// SG_DEEP_SLEEP below), deadline chirrups, and the Face names used by screen.cpp.
+// SG_DEEP_SLEEP below) and deadline chirrups.
 //
-// Buttons (requirements 5.1):
-//   PLUS  hold        record a to-do while held
-//   BOOT  press       start / stop a long recording
-//   PWR   short press sync now          PWR long press: power off
+// The board has two buttons (requirements 5.1):
+//   BOOT  hold          record a to-do while held
+//   PWR   click         start / stop a long recording
+//   PWR   double click  sync now
+//   PWR   hold          power off
+//
+// The green light is on while recording: the e-paper is too slow to be the
+// only sign that it is listening.
 
 #include <Arduino.h>
+#include <Wire.h>
 
 #include "audio_io.h"
 #include "buttons.h"
 #include "ota.h"
+#include "pins.h"
 #include "power.h"
 #include "recorder.h"
 #include "reminder_store.h"
@@ -40,7 +47,6 @@ enum class Mode { Idle, Todo, Long, Message, Reminder };
 Mode g_mode = Mode::Idle;
 uint32_t g_modeUntilMs = 0;      // when a Message / Reminder screen goes away
 uint32_t g_lastActivityMs = 0;   // last button press or finished job
-uint32_t g_screenOnUntilMs = 0;  // during long recordings the screen is mostly off
 bool g_audioOk = false;
 
 // Kept through deep sleep (but not through power loss):
@@ -51,41 +57,38 @@ RTC_DATA_ATTR bool g_timerMeansSync = false;
 const uint32_t kMessageMs = 5000;      // result screens stay for 5 seconds
 const uint32_t kReminderMs = 15000;
 const uint32_t kIdleSleepMs = 30000;
-const uint32_t kMeetingScreenMs = 15000;
 
 // ---------------------------------------------------------------- screens
 
 void showMessage(Face face, const char* title, const char* line1 = "", const char* line2 = "",
                  uint32_t forMs = kMessageMs) {
-    screen::backlight(true);
     screen::show(face, title, line1, line2);
     g_mode = Mode::Message;
     g_modeUntilMs = millis() + forMs;
 }
 
+// "80%   3 to send   14:32".  Only redrawn when it changes (about once a minute).
 void drawStatusLine() {
-    char text[48];
+    char text[40];
     char clock[8] = "--:--";
     if (timekeeper::clockValid()) {
         struct tm t = timekeeper::localNow();
         strftime(clock, sizeof(clock), "%H:%M", &t);
     }
-    int overdue = reminder_store::overdueCount();
-    if (overdue > 0) {
-        snprintf(text, sizeof(text), "%d%%  %d waiting  %s  %d overdue", power::batteryPercent(),
-                 storage::outboxCount(), clock, overdue);
-    } else {
-        snprintf(text, sizeof(text), "%d%%   %d waiting   %s", power::batteryPercent(), storage::outboxCount(), clock);
-    }
+    snprintf(text, sizeof(text), "%d%%   %d to send   %s", power::batteryPercent(), storage::outboxCount(), clock);
     screen::status(text);
 }
 
-// With no SD card the device becomes a simple tester for the board itself.
+// With no SD card the device becomes a simple tester for the board itself:
+// press each button and its name goes into [BRACKETS]; speak and the bar moves.
 void drawSelfTest() {
+    static uint32_t lastMs = 0;
+    if (lastMs != 0 && millis() - lastMs < 1000) return;  // e-paper: once a second is plenty
+    lastMs = millis();
     char held[32];
-    snprintf(held, sizeof(held), "%s %s %s", buttons::boot.down ? "[BOOT]" : " boot ",
-             buttons::pwr.down ? "[PWR]" : " pwr ", buttons::plus.down ? "[PLUS]" : " plus ");
-    screen::show(Face::NoCard, "no card", held, g_audioOk ? "speak: bar moves" : "audio chip error");
+    snprintf(held, sizeof(held), "%s   %s", buttons::boot.down ? "[BOOT]" : "boot",
+             buttons::pwr.down ? "[PWR]" : "pwr");
+    screen::show(Face::NoCard, "no card", held, g_audioOk ? "speak: bar moves" : "sound chip error");
     screen::levelBar(audio_io::micLevelPercent());
 }
 
@@ -93,13 +96,17 @@ void drawIdle() {
     static uint32_t lastStatusMs = 0;
     if (!storage::mounted()) {
         drawSelfTest();
-    } else if (ota::windowOpen()) {
+    } else if (ota::updating()) {
         char line[24];
-        if (ota::updating()) snprintf(line, sizeof(line), "updating %d%%", ota::progressPercent());
-        else snprintf(line, sizeof(line), "update window %us", static_cast<unsigned>(ota::secondsLeft()));
-        screen::show(Face::Idle, "SoundGeezer", line, "");
+        snprintf(line, sizeof(line), "updating %d%%", ota::progressPercent() / 10 * 10);
+        screen::show(Face::Syncing, "new firmware", line, "do not switch off");
+    } else if (ota::windowOpen()) {
+        screen::show(Face::Idle, "SoundGeezer", "ready for an update", "");
     } else {
-        screen::show(Face::Idle, "SoundGeezer", "hold PLUS: to-do", "BOOT: long  PWR: sync");
+        char line2[24] = "PWR: record  x2: sync";
+        int overdue = reminder_store::overdueCount();
+        if (overdue > 0) snprintf(line2, sizeof(line2), "%d overdue", overdue);
+        screen::show(Face::Idle, "SoundGeezer", "hold BOOT: to-do", line2);
     }
     if (millis() - lastStatusMs > 2000 || lastStatusMs == 0) {
         lastStatusMs = millis();
@@ -121,21 +128,31 @@ void startRecording(recorder::Kind kind) {
         showMessage(Face::Error, "card full", "sync needed");
         return;
     }
+    power::led(true);
     g_mode = (kind == recorder::Kind::Todo) ? Mode::Todo : Mode::Long;
-    g_screenOnUntilMs = millis() + kMeetingScreenMs;
-    screen::backlight(true);
+}
+
+void recordingFailed() {
+    power::led(false);
+    audio_io::toneFailure();
+    showMessage(Face::Error, "card full", "sync needed");
 }
 
 void stopRecording() {
+    bool wasTodo = recorder::kind() == recorder::Kind::Todo;
+    uint32_t seconds = recorder::elapsedSeconds();
     recorder::StopResult result = recorder::stop();
-    screen::backlight(true);
+    power::led(false);
+    char line[24];
     switch (result) {
         case recorder::StopResult::Saved:
             audio_io::beepStop();
-            showMessage(Face::Idle, "saved", recorder::fileName(), "", 2000);
+            if (seconds < 60) snprintf(line, sizeof(line), "%s, %u s", wasTodo ? "to-do" : "recording", static_cast<unsigned>(seconds));
+            else snprintf(line, sizeof(line), "%s, %u min", wasTodo ? "to-do" : "recording", static_cast<unsigned>(seconds / 60));
+            showMessage(Face::AllSynced, "saved", line, "", 2000);
             break;
         case recorder::StopResult::TooShort:
-            showMessage(Face::Idle, "too short", "hold PLUS to record", "", 1500);
+            showMessage(Face::Idle, "too short", "hold BOOT and speak", "", 1500);
             break;
         case recorder::StopResult::Failed:
             audio_io::toneFailure();
@@ -144,12 +161,17 @@ void stopRecording() {
     }
 }
 
+// A to-do is a few seconds, so its screen does not change.  A long recording
+// shows whole minutes: one quiet screen update a minute.
 void drawRecording() {
-    char timer[16];
-    uint32_t s = recorder::elapsedSeconds();
-    snprintf(timer, sizeof(timer), "%02u:%02u", static_cast<unsigned>(s / 60), static_cast<unsigned>(s % 60));
-    if (g_mode == Mode::Todo) screen::show(Face::TodoListening, "to-do", timer, "release to stop");
-    else screen::show(Face::LongRecording, "recording", timer, "BOOT to stop");
+    if (g_mode == Mode::Todo) {
+        screen::show(Face::TodoListening, "listening", "let go to stop", "");
+        return;
+    }
+    char timer[16] = "just started";
+    uint32_t minutes = recorder::elapsedSeconds() / 60;
+    if (minutes > 0) snprintf(timer, sizeof(timer), "%u min", static_cast<unsigned>(minutes));
+    screen::show(Face::LongRecording, "recording", timer, "PWR to stop");
 }
 
 // ---------------------------------------------------------------- sync
@@ -160,9 +182,8 @@ void onSyncProgress(int number, int total, const char* name) {
     screen::show(Face::Syncing, "syncing", line, name);
 }
 
-// Returns true if the sync fully worked.  `manual` = started by a PWR press.
+// Returns true if the sync fully worked.  `manual` = started by a PWR double click.
 bool doSync(bool manual) {
-    screen::backlight(true);
     screen::show(Face::Syncing, "syncing", "finding Wi-Fi", "");
     server_sync::Result r = server_sync::run(onSyncProgress);
 
@@ -180,6 +201,7 @@ bool doSync(bool manual) {
             showMessage(Face::Error, "sync needed", line);
         }
     }
+    drawStatusLine();
 
     // After a manual sync, stay on Wi-Fi for a while so new firmware can be
     // sent.  Otherwise switch Wi-Fi off to save the battery.
@@ -196,7 +218,6 @@ void checkReminders() {
     const sg::Reminder& r = reminder_store::list().items[index];
     char late[24];
     sg::formatOverdue(late, sizeof(late), r.dueUnix, timekeeper::nowUnix());
-    screen::backlight(true);
     screen::show(Face::Reminder, r.title, late, r.project);
     audio_io::chirrup();
     reminder_store::markChirped(index);  // each task chirrups once
@@ -205,8 +226,17 @@ void checkReminders() {
     g_modeUntilMs = millis() + kReminderMs;
 }
 
-// ---------------------------------------------------------------- sleep (phase 2)
+// ---------------------------------------------------------------- off and sleep
 
+void powerOff() {
+    storage::log("power off");
+    screen::show(Face::Off, "off", "hold PWR to start", "");
+    screen::status("");
+    screen::powerDown();  // the "off" picture stays on the glass
+    power::off();
+}
+
+// Phase 2: sleep until the next scheduled sync or reminder.
 void sleepUntilNextJob() {
     const Settings& s = settings::get();
     int64_t syncWait = 3600;  // clock unknown: try again in an hour
@@ -226,9 +256,22 @@ void sleepUntilNextJob() {
     int64_t wait = g_timerMeansSync ? syncWait : chirpWait;
     if (wait < 5) wait = 5;
 
+    // Leave a picture behind that says what is going on.
+    char next[24] = "";
+    if (timekeeper::clockValid()) {
+        time_t when = static_cast<time_t>(timekeeper::nowUnix() + syncWait);
+        struct tm local;
+        localtime_r(&when, &local);
+        strftime(next, sizeof(next), "next sync %H:%M", &local);
+    }
+    char status[40];
+    snprintf(status, sizeof(status), "%d%%   %d to send", power::batteryPercent(), storage::outboxCount());
+    screen::show(Face::Asleep, "asleep", "hold BOOT: to-do", next);
+    screen::status(status);
+
     storage::log("sleeping for %ld s", static_cast<long>(wait));
     server_sync::wifiOff();
-    screen::backlight(false);
+    screen::powerDown();
     power::deepSleep(static_cast<uint64_t>(wait));
 }
 
@@ -240,8 +283,10 @@ void setup() {
     power::holdOn();  // FIRST: keep the board switched on
     Serial.begin(115200);
 
-    power::begin();
+    power::begin();   // screen and sound chip supplies on
     buttons::begin();
+    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+
     screen::begin();
     screen::show(Face::Idle, "SoundGeezer", "starting...", "");
 
@@ -250,23 +295,27 @@ void setup() {
     timekeeper::begin(settings::get().timezone.c_str());
     g_audioOk = audio_io::begin();
 
-    storage::log("boot %u, settings from %s, card %s, audio %s, clock %s", static_cast<unsigned>(timekeeper::bootCount()),
+    storage::log("boot %u, settings from %s, card %s, sound %s, clock %s", static_cast<unsigned>(timekeeper::bootCount()),
                  settings::get().source.c_str(), card ? "ok" : "MISSING", g_audioOk ? "ok" : "ERROR",
-                 timekeeper::clockValid() ? "valid" : "not set");
+                 !timekeeper::clockValid() ? "not set" : timekeeper::fromChip() ? "from clock chip" : "kept through sleep");
 
     if (card) {
         storage::recoverRecordings();  // crash safety (5.4)
         storage::purgeExpiredTrash(timekeeper::clockValid(), timekeeper::nowUnix(), settings::get().trashHours);  // 6.3
         reminder_store::load();
     }
+    g_lastActivityMs = millis();
 
-    // Woken by the timer for a scheduled sync?
-    if (power::wakeReason() == power::WakeReason::Timer && g_timerMeansSync) {
+    if (power::wokenByBootButton() && buttons::adoptHeldBoot()) {
+        // Woken from sleep by BOOT, and it is still held: that is a to-do.
+        // (The first second or so, while the device was starting, is lost.)
+        startRecording(recorder::Kind::Todo);
+    } else if (power::wakeReason() == power::WakeReason::Timer && g_timerMeansSync) {
+        // Woken by the timer for a scheduled sync.
         bool ok = doSync(false);
         g_retryPending = !ok;
         g_retriesDone = ok ? 0 : g_retriesDone + 1;
     }
-    g_lastActivityMs = millis();
 }
 
 // ================================================================ loop
@@ -276,23 +325,18 @@ void loop() {
     uint32_t now = millis();
     if (buttons::anyDown()) g_lastActivityMs = now;
 
-    if (buttons::pwr.longPressed && !recorder::isRecording() && !ota::updating()) {
-        screen::show(Face::Idle, "goodbye", "", "");
-        storage::log("power off");
-        delay(600);
-        power::off();
-    }
+    if (buttons::pwr.longPressed && !recorder::isRecording() && !ota::updating()) powerOff();
 
     switch (g_mode) {
         case Mode::Idle:
             ota::handle();
             if (ota::updating()) {
                 g_lastActivityMs = now;
-            } else if (buttons::plus.pressed) {
+            } else if (buttons::boot.pressed) {
                 startRecording(recorder::Kind::Todo);
-            } else if (buttons::boot.clicked) {
+            } else if (buttons::pwr.singleClick) {
                 startRecording(recorder::Kind::Long);
-            } else if (buttons::pwr.clicked) {
+            } else if (buttons::pwr.doubleClick) {
                 ota::closeWindow();
                 doSync(true);
             } else {
@@ -303,40 +347,49 @@ void loop() {
 
         case Mode::Todo:
             if (!recorder::service()) {  // stopped by itself: card full or write error
-                audio_io::toneFailure();
-                showMessage(Face::Error, "card full", "sync needed");
-            } else if (buttons::plus.released || !buttons::plus.down) {
+                recordingFailed();
+            } else if (buttons::boot.released || !buttons::boot.down) {
                 stopRecording();
             } else {
                 drawRecording();
             }
+            g_lastActivityMs = now;
             break;
 
         case Mode::Long:
-            // A PLUS press here is ignored (requirements 5.1); it just wakes the screen.
+            // BOOT is ignored during a long recording (requirements 5.1).
             if (!recorder::service()) {
-                screen::backlight(true);
-                audio_io::toneFailure();
-                showMessage(Face::Error, "card full", "sync needed");
-            } else if (buttons::boot.clicked) {
+                recordingFailed();
+            } else if (buttons::pwr.clicked) {
                 stopRecording();
+                buttons::swallow();  // that click must not also count towards a double click
             } else {
-                if (buttons::anyPressed()) g_screenOnUntilMs = now + 5000;
-                bool on = static_cast<int32_t>(g_screenOnUntilMs - now) > 0;
-                screen::backlight(on);
-                if (on) drawRecording();
+                drawRecording();
             }
             g_lastActivityMs = now;
             break;
 
         case Mode::Message:
+            ota::handle();
+            if (buttons::boot.pressed) {
+                // No need to wait for the message to go away: record straight off.
+                g_mode = Mode::Idle;
+                startRecording(recorder::Kind::Todo);
+            } else if (buttons::pwr.pressed || static_cast<int32_t>(now - g_modeUntilMs) >= 0) {
+                if (buttons::pwr.pressed) buttons::swallow();  // that press only dismissed the message
+                g_mode = Mode::Idle;
+            }
+            g_lastActivityMs = now;
+            break;
+
         case Mode::Reminder:
             ota::handle();
-            // Any button dismisses (and silences) it; otherwise it times out.
+            // Any button dismisses it (and does nothing else); otherwise it times out.
             if (buttons::anyPressed() || static_cast<int32_t>(now - g_modeUntilMs) >= 0) {
+                buttons::swallow();
                 g_mode = Mode::Idle;
-                g_lastActivityMs = now;
             }
+            g_lastActivityMs = now;
             break;
     }
 
@@ -344,9 +397,9 @@ void loop() {
     bool busy = g_mode != Mode::Idle || ota::windowOpen() || buttons::anyDown();
     if (!busy && now - g_lastActivityMs > kIdleSleepMs) sleepUntilNextJob();
 #else
-    // Phase 1: stay awake, just turn the screen light off after a minute.
-    if (g_mode == Mode::Idle && storage::mounted()) screen::backlight(now - g_lastActivityMs < 60000);
+    // Phase 1: stay awake.  The e-paper needs no power to keep showing the idle face.
     (void)sleepUntilNextJob;
+    (void)kIdleSleepMs;
 #endif
 
     delay(5);

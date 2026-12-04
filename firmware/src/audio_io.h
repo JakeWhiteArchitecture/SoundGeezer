@@ -1,8 +1,8 @@
-// Microphones in, speaker out.
+// Microphone in, speaker out.
 //
-// Two ES7210 microphones arrive over I2S as stereo 16 kHz / 16-bit and are
-// averaged to mono (requirements 5.2).  The ES8311 + amplifier play the beeps
-// and the reminder chirrup (requirements section 7).
+// One ES8311 chip does both.  Sound from the single microphone arrives over
+// I2S at 16 kHz / 16-bit (requirements 5.2).  The same chip and a small
+// amplifier play the beeps and the reminder chirrup (requirements section 7).
 #pragma once
 
 #include <Arduino.h>
@@ -11,7 +11,8 @@
 
 namespace audio_io {
 
-// Set up both codecs and start the microphone task.  False if a chip did not answer.
+// Set up the sound chip and start the microphone task.  Needs power::begin()
+// and Wire.begin() first.  False if the chip did not answer.
 bool begin();
 
 // While "capturing", microphone audio is pushed into this ring buffer.

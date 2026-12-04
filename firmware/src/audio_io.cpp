@@ -4,7 +4,6 @@
 #include <Wire.h>
 #include <math.h>
 
-#include "es7210.h"
 #include "es8311.h"
 #include "pins.h"
 
@@ -14,46 +13,34 @@ const int kFramesPerRead = 512;           // 32 ms of sound per block
 const size_t kRingBytes = 1024 * 1024;    // about 32 seconds of buffer, in PSRAM
 const int kSpeakerVolume = 60;            // 0..100. Moderate, to be kind to the battery.
 
+// Microphone settings to tune on the real board (docs/HARDWARE.md):
+// extra gain on top of the chip's built-in 30 dB, and which side of the
+// stereo stream the microphone is on (0 = left, 1 = right).
+const es8311_mic_gain_t kMicGain = ES8311_MIC_GAIN_12DB;
+const int kMicChannel = 0;
+
 I2SClass g_i2s;
 sg::RingBuffer g_ring;
 volatile bool g_capturing = false;
 volatile int g_peak = 0;
 
-bool setupMicrophones() {
-    es7210_dev_handle_t mic = nullptr;
-    es7210_i2c_config_t i2c = {};
-    i2c.i2c_addr = I2C_ADDR_ES7210;
-    if (es7210_new_codec(&i2c, &mic) != ESP_OK) return false;
-
-    // The same settings as Waveshare's demo: 16 kHz, 16-bit, plain I2S, 30 dB gain.
-    es7210_codec_config_t cfg = {};
-    cfg.sample_rate_hz = sg::kSampleRate;
-    cfg.mclk_ratio = 256;
-    cfg.i2s_format = ES7210_I2S_FMT_I2S;
-    cfg.bit_width = ES7210_I2S_BITS_16B;
-    cfg.mic_bias = ES7210_MIC_BIAS_2V87;
-    cfg.mic_gain = ES7210_MIC_GAIN_30DB;
-    cfg.flags.tdm_enable = false;
-    if (es7210_config_codec(mic, &cfg) != ESP_OK) return false;
-    return es7210_config_volume(mic, 0) == ESP_OK;
-}
-
-bool setupSpeaker() {
-    es8311_handle_t spk = es8311_create(I2C_NUM_0, I2C_ADDR_ES8311);
-    if (spk == nullptr) return false;
+// One chip for both directions: microphone in, speaker out.
+bool setupCodec() {
+    es8311_handle_t codec = es8311_create(I2C_NUM_0, I2C_ADDR_ES8311);
+    if (codec == nullptr) return false;
     es8311_clock_config_t clk = {};
     clk.mclk_inverted = false;
     clk.sclk_inverted = false;
     clk.mclk_from_mclk_pin = true;
     clk.mclk_frequency = sg::kSampleRate * 256;
     clk.sample_frequency = sg::kSampleRate;
-    if (es8311_init(spk, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return false;
-    es8311_voice_volume_set(spk, kSpeakerVolume, nullptr);
-    es8311_microphone_config(spk, false);
-    return true;
+    if (es8311_init(codec, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return false;
+    if (es8311_voice_volume_set(codec, kSpeakerVolume, nullptr) != ESP_OK) return false;
+    if (es8311_microphone_config(codec, false /* an ordinary analogue microphone */) != ESP_OK) return false;
+    return es8311_microphone_gain_set(codec, kMicGain) == ESP_OK;
 }
 
-// Runs for ever: read the two microphones, average them, pass the sound on.
+// Runs for ever: read the microphone and pass the sound on.
 void microphoneTask(void*) {
     static int16_t stereo[kFramesPerRead * 2];
     static int16_t mono[kFramesPerRead];
@@ -64,7 +51,7 @@ void microphoneTask(void*) {
             vTaskDelay(pdMS_TO_TICKS(5));
             continue;
         }
-        sg::mixStereoToMono(stereo, mono, frames);
+        sg::takeChannel(stereo, mono, frames, kMicChannel);
         g_peak = sg::peakLevel(mono, frames);
         if (g_capturing) g_ring.write(reinterpret_cast<uint8_t*>(mono), frames * 2);
     }
@@ -105,24 +92,19 @@ void speakerOff() {
 namespace audio_io {
 
 bool begin() {
-    pinMode(PIN_SPEAKER_AMP, OUTPUT);
-    digitalWrite(PIN_SPEAKER_AMP, LOW);  // amplifier off until we play something
-
-    Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-
     uint8_t* memory = static_cast<uint8_t*>(ps_malloc(kRingBytes));
     if (memory == nullptr) return false;
     g_ring.begin(memory, kRingBytes);
 
-    bool micOk = setupMicrophones();
-    bool speakerOk = setupSpeaker();
-
+    // The I2S clocks must be running before the sound chip is set up.
     g_i2s.setPins(PIN_I2S_BCLK, PIN_I2S_WS, PIN_I2S_DOUT, PIN_I2S_DIN, PIN_I2S_MCLK);
     g_i2s.setTimeout(1000);
     if (!g_i2s.begin(I2S_MODE_STD, sg::kSampleRate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) return false;
 
+    bool codecOk = setupCodec();
+
     xTaskCreatePinnedToCore(microphoneTask, "mic", 4096, nullptr, 5, nullptr, 0);
-    return micOk && speakerOk;
+    return codecOk;
 }
 
 sg::RingBuffer& ring() { return g_ring; }

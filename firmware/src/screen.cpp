@@ -1,48 +1,72 @@
 #include "screen.h"
 
-#include <Arduino_GFX_Library.h>
-
-#include "pins.h"
+#include "epd_panel.h"
+#include "power.h"
 
 namespace {
 
-// Colours in the screen's 16-bit format.
-const uint16_t kBackground = 0x0841;  // very dark grey
-const uint16_t kTeal = 0x5E54;        // #5DCAA5  the SoundGeezer face colour
-const uint16_t kTealLight = 0x9F19;   // #9FE1CB
-const uint16_t kAmber = 0xFD20;
-const uint16_t kRed = 0xF800;
-const uint16_t kGreen = 0x07E0;
-const uint16_t kGrey = 0x8410;
+// After this many quick (partial) updates, the next change to a calm screen
+// is done as a clean (full, flashing) redraw to wipe away the ghosts.
+const int kPartialsBeforeClean = 25;
 
-// The same wiring as Waveshare's "04_gfx_helloworld" demo.
-Arduino_DataBus* g_bus = new Arduino_ESP32SPI(PIN_LCD_DC, PIN_LCD_CS, PIN_LCD_SCLK, PIN_LCD_MOSI, GFX_NOT_DEFINED);
-Arduino_GFX* g_gfx = new Arduino_ST7789(g_bus, PIN_LCD_RST, 0 /* rotation */, true /* IPS */, 240, 240);
+// If the picture comes out sideways or upside down on the real board, change
+// this: 0, 1, 2 or 3 turns it a quarter turn at a time.
+const uint8_t kRotation = 0;
 
-bool g_ready = false;
-String g_shown;        // what is on screen now, to avoid needless redraws
-String g_statusShown;
-int g_barShown = -1;
+ScreenModel g_wanted;         // what loop() has asked for
+bool g_dirty = false;         // g_wanted has not been drawn yet
+bool g_cleanRequested = false;
+volatile bool g_busy = false; // the task is drawing right now
+volatile bool g_ready = false;
+int g_partials = 0;
 
-uint16_t colourFor(Face face) {
-    switch (face) {
-        case Face::TodoListening:
-        case Face::LongRecording: return kRed;
-        case Face::AllSynced: return kGreen;
-        case Face::Error:
-        case Face::Reminder:
-        case Face::NoCard: return kAmber;
-        case Face::Syncing: return kTealLight;
-        default: return kTeal;
+portMUX_TYPE g_lock = portMUX_INITIALIZER_UNLOCKED;
+TaskHandle_t g_task = nullptr;
+GFXcanvas1* g_canvas = nullptr;
+
+void copyText(char* to, size_t size, const char* from) {
+    strncpy(to, from ? from : "", size - 1);
+    to[size - 1] = '\0';
+}
+
+bool calmFace(Face face) { return face == Face::Idle || face == Face::Asleep || face == Face::Off; }
+
+void screenTask(void*) {
+    for (;;) {
+        // Sleep until loop() changes something (or check twice a second anyway).
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+
+        ScreenModel model;
+        bool work, clean;
+        portENTER_CRITICAL(&g_lock);
+        work = g_dirty || g_cleanRequested;
+        clean = g_cleanRequested;
+        model = g_wanted;
+        g_dirty = false;
+        g_cleanRequested = false;
+        if (work) g_busy = true;
+        portEXIT_CRITICAL(&g_lock);
+        if (!work) continue;
+
+        screen_draw::draw(*g_canvas, model);
+
+        if (g_partials >= kPartialsBeforeClean && calmFace(model.face)) clean = true;
+        bool ok;
+        if (clean) {
+            ok = epd::fullRefresh(g_canvas->getBuffer());
+            g_partials = 0;
+        } else {
+            ok = epd::partialRefresh(g_canvas->getBuffer());
+            g_partials++;
+        }
+        if (!ok) Serial.println("screen: no answer from the e-paper panel");
+
+        g_busy = false;
     }
 }
 
-void centred(const char* text, int y, uint8_t size, uint16_t colour) {
-    g_gfx->setTextSize(size);
-    g_gfx->setTextColor(colour, kBackground);
-    int width = strlen(text) * 6 * size;  // the built-in font is 6 pixels wide
-    g_gfx->setCursor(max(0, (240 - width) / 2), y);
-    g_gfx->print(text);
+void changed() {
+    if (g_task != nullptr) xTaskNotifyGive(g_task);
 }
 
 }  // namespace
@@ -50,46 +74,92 @@ void centred(const char* text, int y, uint8_t size, uint16_t colour) {
 namespace screen {
 
 bool begin() {
-    pinMode(PIN_LCD_BACKLIGHT, OUTPUT);
-    if (!g_gfx->begin()) return false;
-    g_gfx->setTextWrap(false);
-    g_gfx->fillScreen(kBackground);
-    backlight(true);
+    g_canvas = new GFXcanvas1(epd::kWidth, epd::kHeight);
+    if (g_canvas == nullptr || g_canvas->getBuffer() == nullptr) return false;
+    g_canvas->setRotation(kRotation);
+    epd::begin();
     g_ready = true;
-    return true;
+    // The first picture after power-up is always a clean (full) redraw.
+    xTaskCreatePinnedToCore(screenTask, "screen", 8192, nullptr, 2, &g_task, 1);
+    return g_task != nullptr;
 }
-
-void backlight(bool on) { digitalWrite(PIN_LCD_BACKLIGHT, on ? HIGH : LOW); }
 
 void show(Face face, const char* title, const char* line1, const char* line2) {
     if (!g_ready) return;
-    String wanted = String(static_cast<int>(face)) + "|" + title + "|" + line1 + "|" + line2;
-    if (wanted == g_shown) return;
-    g_shown = wanted;
+    ScreenModel next;
+    portENTER_CRITICAL(&g_lock);
+    next = g_wanted;
+    portEXIT_CRITICAL(&g_lock);
 
-    // PHASE 2: draw the face here instead of the coloured band.
-    g_gfx->fillRect(0, 0, 240, 206, kBackground);
-    g_gfx->fillRoundRect(20, 16, 200, 10, 5, colourFor(face));
-    centred(title, 60, strlen(title) > 12 ? 2 : 3, colourFor(face));
-    centred(line1, 120, 2, kTealLight);
-    centred(line2, 156, 2, kGrey);
-    g_barShown = -1;
+    // A new kind of screen drops the level bar; the self-test puts it back.
+    if (next.face != face) next.bar = -1;
+    next.face = face;
+    copyText(next.title, sizeof(next.title), title);
+    copyText(next.line1, sizeof(next.line1), line1);
+    copyText(next.line2, sizeof(next.line2), line2);
+
+    portENTER_CRITICAL(&g_lock);
+    bool differs = !screen_draw::sameScreen(next, g_wanted);
+    if (differs) {
+        g_wanted = next;
+        g_dirty = true;
+    }
+    portEXIT_CRITICAL(&g_lock);
+    if (differs) changed();
 }
 
 void status(const char* text) {
-    if (!g_ready || g_statusShown == text) return;
-    g_statusShown = text;
-    g_gfx->fillRect(0, 216, 240, 24, kBackground);
-    centred(text, 222, 1, kGrey);
+    if (!g_ready) return;
+    portENTER_CRITICAL(&g_lock);
+    bool differs = strncmp(g_wanted.status, text, sizeof(g_wanted.status) - 1) != 0;
+    if (differs) {
+        copyText(g_wanted.status, sizeof(g_wanted.status), text);
+        g_dirty = true;
+    }
+    portEXIT_CRITICAL(&g_lock);
+    if (differs) changed();
 }
 
 void levelBar(int percent) {
     if (!g_ready) return;
-    percent = constrain(percent, 0, 100);
-    if (percent == g_barShown) return;
-    g_barShown = percent;
-    g_gfx->fillRect(20, 190, 200, 10, kGrey);
-    g_gfx->fillRect(20, 190, percent * 2, 10, kTeal);
+    if (percent > 100) percent = 100;
+    if (percent >= 0) percent = (percent + 5) / 10 * 10;  // steps of ten: fewer redraws
+    portENTER_CRITICAL(&g_lock);
+    bool differs = g_wanted.bar != percent;
+    if (differs) {
+        g_wanted.bar = percent;
+        g_dirty = true;
+    }
+    portEXIT_CRITICAL(&g_lock);
+    if (differs) changed();
+}
+
+bool waitUntilShown(uint32_t timeoutMs) {
+    if (!g_ready) return false;
+    uint32_t start = millis();
+    for (;;) {
+        portENTER_CRITICAL(&g_lock);
+        bool pending = g_dirty || g_cleanRequested;
+        portEXIT_CRITICAL(&g_lock);
+        if (!pending && !g_busy) return true;
+        if (millis() - start > timeoutMs) return false;
+        delay(10);
+    }
+}
+
+void powerDown() {
+    if (!g_ready) return;
+    // One clean redraw of whatever was asked for last, so the picture that
+    // stays on the glass for hours has no ghosts.
+    portENTER_CRITICAL(&g_lock);
+    g_cleanRequested = true;
+    portEXIT_CRITICAL(&g_lock);
+    changed();
+    delay(20);
+    waitUntilShown();
+    g_ready = false;  // nothing more is drawn until the next start-up
+    epd::sleep();
+    power::screenSupply(false);
 }
 
 }  // namespace screen

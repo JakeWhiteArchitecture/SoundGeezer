@@ -52,11 +52,10 @@ inline uint32_t wavDataBytesForFileSize(uint64_t fileSize) {
 
 inline uint32_t secondsForDataBytes(uint32_t dataBytes) { return dataBytes / kBytesPerSecond; }
 
-// Average the two microphones into one channel.  `stereo` holds L,R,L,R...
-inline void mixStereoToMono(const int16_t* stereo, int16_t* mono, size_t frames) {
-    for (size_t i = 0; i < frames; i++) {
-        mono[i] = static_cast<int16_t>((static_cast<int32_t>(stereo[2 * i]) + stereo[2 * i + 1]) / 2);
-    }
+// The sound chip sends stereo (L,R,L,R...) even though the board has one
+// microphone.  Take just one side: channel 0 = left, 1 = right.
+inline void takeChannel(const int16_t* stereo, int16_t* mono, size_t frames, int channel) {
+    for (size_t i = 0; i < frames; i++) mono[i] = stereo[2 * i + (channel ? 1 : 0)];
 }
 
 // Loudest sample in a block, 0..32767 (for the microphone level bar).

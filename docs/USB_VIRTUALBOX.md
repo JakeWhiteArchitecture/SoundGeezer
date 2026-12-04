@@ -1,7 +1,7 @@
 # Getting the board to show up inside VirtualBox
 
 For a Claude Code session (or a person) running inside a VirtualBox VM that
-cannot see the Waveshare ESP32-S3-LCD-1.54 on USB.
+cannot see the Waveshare ESP32-S3-ePaper-1.54 on USB.
 
 Nothing here has been tried on this particular machine. The board facts come
 from Waveshare's demo code (see [HARDWARE.md](HARDWARE.md)); the VirtualBox
@@ -47,11 +47,11 @@ If the host operating system cannot see the board, the VM never will.
 If nothing appears on the host:
 
 - **Cable.** Many USB-C cables are charge-only. Try one known to carry data.
-- **Power.** This board has a soft power latch. If the screen is dark, press
-  the PWR (middle) button.
+- **Power.** On USB the board is always powered. The e-paper screen keeps
+  its last picture even with no power, so the screen tells you nothing
+  about whether the board is on.
 - **Port.** Plug straight into the computer, not through a hub or dock.
-- **Force download mode.** Hold BOOT (left button), plug in the USB cable (or
-  press PWR while holding BOOT), then let go. The ROM bootloader always
+- **Force download mode.** Hold BOOT, plug in the USB cable, then let go. The ROM bootloader always
   enumerates, even if the firmware on the board is broken.
 
 ## 3. VirtualBox settings (on the host, VM shut down)

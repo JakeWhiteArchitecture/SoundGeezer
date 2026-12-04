@@ -25,6 +25,7 @@ static int sg_current_failed = 0;
          if (e_ != a_) SG_FAIL("%s: expected %lld, got %lld", #actual, e_, a_); } while (0)
 #define TEST_ASSERT_EQUAL_INT(expected, actual) TEST_ASSERT_EQUAL(expected, actual)
 #define TEST_ASSERT_EQUAL_UINT32(expected, actual) TEST_ASSERT_EQUAL(expected, actual)
+#define TEST_ASSERT_EQUAL_INT64(expected, actual) TEST_ASSERT_EQUAL(expected, actual)
 #define TEST_ASSERT_EQUAL_STRING(expected, actual) \
     do { const char* e_ = (expected); const char* a_ = (actual); \
          if (strcmp(e_, a_) != 0) SG_FAIL("%s: expected \"%s\", got \"%s\"", #actual, e_, a_); } while (0)
