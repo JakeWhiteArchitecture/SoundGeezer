@@ -148,7 +148,8 @@ The device must start and be useful for testing with no card fitted.
 - Show a "no card" screen instead of the idle face. Recording is refused with the error beep.
 - Wi-Fi, time sync, over-the-air updates and the reminder list still work, using the config described in section 4.
 - A self-test screen shows: each button as it is pressed, a live microphone level bar, battery, Wi-Fi and card state. This is how the board is checked before a card arrives.
-- When a card is fitted, the folders in 5.3 are created on the next start.
+- When a card is fitted, it is picked up within a few seconds (no restart needed) and the folders in 5.3 are created.
+- The screen tells the two failures apart: **"no card"** (nothing answers: no card, or not pushed fully in) and **"card not FAT32"** (a card answers but cannot be read). Cards of 64GB and up are sold formatted exFAT, which the firmware cannot read; they must be re-formatted as FAT32. The firmware never formats a card itself.
 
 ---
 

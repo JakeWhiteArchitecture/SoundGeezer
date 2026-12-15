@@ -88,8 +88,38 @@ void drawSelfTest() {
     char held[32];
     snprintf(held, sizeof(held), "%s   %s", buttons::boot.down ? "[BOOT]" : "boot",
              buttons::pwr.down ? "[PWR]" : "pwr");
+    if (storage::cardState() == storage::CardState::WrongFormat) {
+        // A card is in and answering, but it cannot be read.  Cards of 64GB
+        // and up are sold formatted "exFAT"; this needs "FAT32".
+        screen::show(Face::NoCard, "card not FAT32", "format it as FAT32", "on a computer");
+        screen::levelBar(-1);
+        return;
+    }
     screen::show(Face::NoCard, "no card", held, g_audioOk ? "speak: bar moves" : "sound chip error");
     screen::levelBar(audio_io::micLevelPercent());
+}
+
+// Everything that needs the card, done once it is mounted.
+void useCard() {
+    storage::recoverRecordings();  // crash safety (5.4)
+    storage::purgeExpiredTrash(timekeeper::clockValid(), timekeeper::nowUnix(), settings::get().trashHours);  // 6.3
+    reminder_store::load();
+}
+
+// No card at start-up?  Keep looking, so one can be pushed in at any time.
+void lookForCard() {
+    static uint32_t lastTryMs = 0;
+    if (storage::mounted() || buttons::anyDown()) return;
+    if (millis() - lastTryMs < 3000) return;
+    lastTryMs = millis();
+    if (!storage::begin()) return;
+
+    settings::load(true);  // the card may carry a newer config file
+    timekeeper::setTimezone(settings::get().timezone.c_str());
+    storage::log("card found after start-up, settings from %s", settings::get().source.c_str());
+    useCard();
+    audio_io::beepStop();
+    showMessage(Face::AllSynced, "card found", "ready to record", "", 2000);
 }
 
 void drawIdle() {
@@ -119,7 +149,8 @@ void drawIdle() {
 void startRecording(recorder::Kind kind) {
     if (!storage::mounted()) {
         audio_io::toneFailure();
-        showMessage(Face::NoCard, "no card", "cannot record", "", 2000);
+        bool format = storage::cardState() == storage::CardState::WrongFormat;
+        showMessage(Face::NoCard, format ? "card not FAT32" : "no card", "cannot record", "", 2000);
         return;
     }
     audio_io::beepStart();  // before capture starts, so the beep is not recorded
@@ -299,11 +330,12 @@ void setup() {
                  settings::get().source.c_str(), card ? "ok" : "MISSING", g_audioOk ? "ok" : "ERROR",
                  !timekeeper::clockValid() ? "not set" : timekeeper::fromChip() ? "from clock chip" : "kept through sleep");
 
-    if (card) {
-        storage::recoverRecordings();  // crash safety (5.4)
-        storage::purgeExpiredTrash(timekeeper::clockValid(), timekeeper::nowUnix(), settings::get().trashHours);  // 6.3
-        reminder_store::load();
+    if (!card) {
+        Serial.println(storage::cardState() == storage::CardState::WrongFormat
+                           ? "SD card: a card answers but cannot be read. Format it as FAT32 (not exFAT)."
+                           : "SD card: nothing answers. No card, or it is not pushed fully in.");
     }
+    if (card) useCard();
     g_lastActivityMs = millis();
 
     if (power::wokenByBootButton() && buttons::adoptHeldBoot()) {
@@ -341,6 +373,7 @@ void loop() {
                 doSync(true);
             } else {
                 checkReminders();
+                lookForCard();
             }
             if (g_mode == Mode::Idle) drawIdle();
             break;

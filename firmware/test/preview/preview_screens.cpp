@@ -37,6 +37,7 @@ int main(int argc, char** argv) {
         {"07_sync_failed", make(Face::Error, "sync needed", "no Wi-Fi found", "", status)},
         {"08_reminder", make(Face::Reminder, "Call the surveyor", "2 hours overdue", "Example House", status)},
         {"09_no_card", make(Face::NoCard, "no card", "[BOOT]   pwr", "speak: bar moves", "80%   --:--", 60)},
+        {"09b_card_wrong_format", make(Face::NoCard, "card not FAT32", "format it as FAT32", "on a computer", "80%   --:--")},
         {"10_asleep", make(Face::Asleep, "asleep", "hold BOOT: to-do", "next sync 00:00", "80%   3 to send")},
         {"11_off", make(Face::Off, "off", "hold PWR to start", "", "")},
     };

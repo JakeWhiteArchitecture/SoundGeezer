@@ -13,9 +13,18 @@
 
 namespace storage {
 
-// Mount the card and make the folders.  False = no card (or it cannot be read).
+// What begin() found.
+enum class CardState {
+    Ok,           // mounted and ready
+    NotFound,     // nothing answers: no card, or it is not pushed fully in
+    WrongFormat,  // a card answers but cannot be read: it needs formatting as FAT32
+};
+
+// Mount the card and make the folders.  False = no usable card; cardState()
+// says why.  Safe to call again later (for a card put in after start-up).
 bool begin();
 bool mounted();
+CardState cardState();
 fs::FS& card();
 
 // Crash repair: fix the header of anything left in /recording/ and queue it.

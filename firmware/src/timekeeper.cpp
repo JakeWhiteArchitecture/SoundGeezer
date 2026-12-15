@@ -44,6 +44,11 @@ void begin(const char* timezone) {
     flash.end();
 }
 
+void setTimezone(const char* timezone) {
+    setenv("TZ", timezone, 1);
+    tzset();
+}
+
 bool clockValid() { return g_clockMagic == kClockSetMagic && time(nullptr) > kYear2024; }
 bool fromChip() { return g_fromChip; }
 

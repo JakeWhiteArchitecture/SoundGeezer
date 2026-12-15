@@ -89,6 +89,23 @@ self-test screen when there is no card.
 
 Then with a card (FAT32, with `/config.json`, see `sd_card/`):
 
+**If the screen still says there is no card:**
+
+| Screen says | Meaning | Fix |
+|---|---|---|
+| "card not FAT32" | A card is in and answering, but it cannot be read. Nearly always the card is formatted exFAT, which is how cards of 64GB and up are sold | Re-format it as FAT32 on a computer (this wipes the card). Windows will not offer FAT32 for cards over 32GB; on Linux use the command below, or use a 32GB or smaller card |
+| "no card" | Nothing answers at all | Push the card in until it clicks, try another card, then check the three SD pins in `include/pins.h` |
+
+A card can be pushed in while the device is on; it is found within a few
+seconds. The same reason is printed on the serial port at start-up.
+
+Formatting on Linux. **Check the device name first** with `lsblk`: the wrong
+name wipes the wrong disk. Replace `sdX1` with the card's partition.
+
+```bash
+sudo mkfs.vfat -F 32 /dev/sdX1
+```
+
 | # | Check | Expect |
 |---|---|---|
 | 11 | Start | Idle face, folders `/recording`, `/outbox`, `/trash` created |

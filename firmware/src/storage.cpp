@@ -2,6 +2,8 @@
 
 #include <SD_MMC.h>
 #include <algorithm>
+#include <driver/sdmmc_host.h>
+#include <sdmmc_cmd.h>
 #include <stdarg.h>
 
 #include "pins.h"
@@ -11,6 +13,37 @@
 namespace {
 
 bool g_mounted = false;
+storage::CardState g_state = storage::CardState::NotFound;
+
+// The card would not mount.  Ask it directly whether it is there at all.
+// A card that answers but will not mount is nearly always formatted exFAT
+// (how cards of 64GB and up are sold), which this firmware cannot read.
+bool cardAnswers() {
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    host.flags = SDMMC_HOST_FLAG_1BIT;
+    host.max_freq_khz = SDMMC_FREQ_DEFAULT;  // slow and steady: this is only a "hello"
+
+    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot.clk = static_cast<gpio_num_t>(PIN_SD_CLK);
+    slot.cmd = static_cast<gpio_num_t>(PIN_SD_CMD);
+    slot.d0 = static_cast<gpio_num_t>(PIN_SD_D0);
+    // Not wired on this board.  They MUST be "not connected" here: the
+    // default numbers belong to other parts of the board (the microphone).
+    slot.d1 = GPIO_NUM_NC;
+    slot.d2 = GPIO_NUM_NC;
+    slot.d3 = GPIO_NUM_NC;
+    slot.width = 1;
+    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+
+    if (sdmmc_host_init() != ESP_OK) return false;
+    bool answers = false;
+    if (sdmmc_host_init_slot(SDMMC_HOST_SLOT_1, &slot) == ESP_OK) {
+        static sdmmc_card_t card;  // static: it is big, keep it off the stack
+        answers = sdmmc_card_init(&host, &card) == ESP_OK;
+    }
+    sdmmc_host_deinit();
+    return answers;
+}
 
 // Some versions give "/outbox/x.wav" from File::name(), some give "x.wav".
 String baseName(const char* nameOrPath) {
@@ -43,21 +76,26 @@ namespace storage {
 
 bool begin() {
     g_mounted = false;
+    g_state = CardState::NotFound;
     // This board wires up one data line only, so the card runs in "1-bit" mode.
     if (!SD_MMC.setPins(PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0)) return false;
-    if (!SD_MMC.begin("/sdcard", true /* 1-bit */, false /* never format the card */)) return false;
-    if (SD_MMC.cardType() == CARD_NONE) {
+    bool ok = SD_MMC.begin("/sdcard", true /* 1-bit */, false /* never format the card */);
+    if (ok && SD_MMC.cardType() == CARD_NONE) ok = false;
+    if (!ok) {
         SD_MMC.end();
+        g_state = cardAnswers() ? CardState::WrongFormat : CardState::NotFound;
         return false;
     }
     for (const char* folder : {"/recording", "/outbox", "/trash"}) {
         if (!SD_MMC.exists(folder)) SD_MMC.mkdir(folder);
     }
     g_mounted = true;
+    g_state = CardState::Ok;
     return true;
 }
 
 bool mounted() { return g_mounted; }
+CardState cardState() { return g_state; }
 fs::FS& card() { return SD_MMC; }
 
 int recoverRecordings() {

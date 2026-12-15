@@ -18,6 +18,9 @@ namespace timekeeper {
 // clock chip and bumps the boot counter.
 void begin(const char* timezone);
 
+// Change the timezone later (the settings were re-read from a new card).
+void setTimezone(const char* timezone);
+
 // Do we know what time it is?
 bool clockValid();
 
